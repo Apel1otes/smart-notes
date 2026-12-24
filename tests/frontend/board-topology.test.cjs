@@ -153,3 +153,32 @@ test('phase2: 1~2 hop directed knowledge dependency radar & Unlinked Mentions', 
   assert.ok(linked.includes('[[拉格朗日中值定理]]'));
   assert.ok(linked.startsWith('---\nmastery: mastered\n---'));
 });
+
+test('phase2: tag-driven knowledge dependency radar links shared-tag peers and supports tag cluster mode', () => {
+  const cards = [
+    { id: '1', title: '波函数诠释', content: '概率幅', tags: ['量子力学', '基础概念'], metadata: { mastery: 'unknown' }, biLinks: [] },
+    { id: '2', title: '薛定谔方程', content: '定态与含时方程', tags: ['量子力学'], metadata: { mastery: 'learning' }, biLinks: [] },
+    { id: '3', title: '不确定性原理', content: 'ΔxΔp >= ħ/2', tags: ['量子力学'], metadata: { mastery: 'mastered' }, biLinks: [] },
+    { id: '4', title: '卡诺循环', content: '热机效率', tags: ['热力学'], metadata: { mastery: 'mastered' }, biLinks: [] },
+  ];
+
+  const clusters = Topo.buildTagClusters(cards);
+  const qm = clusters.find(c => c.tag === '量子力学');
+  assert.ok(qm);
+  assert.equal(qm.count, 3);
+  assert.equal(qm.mastered, 1);
+  assert.equal(qm.learning, 1);
+  assert.equal(qm.unknown, 1);
+
+  // Local mode around card '2' auto-links shared-tag peers '1' and '3', excluding '4'
+  const local = Topo.buildLocalDependencyGraph('2', cards, [], 2);
+  const peerIds = local.nodes.filter(n => n.role === 'tag_peer').map(n => n.cardId).sort();
+  assert.deepEqual(peerIds, ['1', '3']);
+  assert.ok(local.edges.every(e => e.type === 'tag'));
+  assert.deepEqual(local.weakTagPeers.map(n => n.cardId), ['1']);
+
+  // Tag cluster mode works even without a selected center card
+  const tagGraph = Topo.buildLocalDependencyGraph(null, cards, [], 2, { filterTag: '量子力学' });
+  assert.equal(tagGraph.activeTag, '量子力学');
+  assert.deepEqual(tagGraph.nodes.map(n => n.cardId).sort(), ['1', '2', '3']);
+});

@@ -401,6 +401,54 @@ def test_synthesizer_renders_comparison_table_and_board_edges_sync_on_undo(page:
     expect(page.locator(f"#graph-radar-svg .radar-node[data-radar-card='{a['id']}']")).to_have_count(0)
 
 
+def test_tags_preserved_and_drive_knowledge_dependency_radar(page: Page):
+    # Create first note with initial tag via New Note modal
+    page.click("#note-new")
+    page.click(".note-tpl-pill[data-tpl='concept']")
+    page.fill("#tpl-meta-domain", "量子力学")
+    page.select_option("#tpl-meta-mastery", "unknown")
+    page.fill("#note-new-title-input", "波函数统计诠释")
+    page.fill("#note-new-tags-input", "量子力学, 波动方程")
+    page.click("#note-create-hybrid")
+    expect(page.locator("#note-title")).to_have_value("波函数统计诠释")
+    expect(page.locator("#note-tag-pills [data-filter-tag='量子力学']")).to_be_visible()
+    first_id = page.evaluate("() => window.SmartNotesApp.getCurrentId()")
+
+    # Create second note and add shared tag inline via #note-tag-input
+    api_create(page, "定态薛定谔方程", "---\nmastery: learning\n---\n本征能量方程。")
+    refresh(page)
+    open_note(page, "定态薛定谔方程")
+    page.fill("#note-tag-input", "量子力学")
+    page.press("#note-tag-input", "Enter")
+    expect(page.locator("#note-tag-pills [data-filter-tag='量子力学']")).to_be_visible()
+    expect(page.locator("#notes-tags .notes-tag[data-tag='量子力学']")).to_be_visible()
+
+    # Even without [[WikiLink]] or whiteboard edges, shared tag drives the Knowledge Dependency Radar
+    expect(page.locator(f"#graph-radar-svg .radar-node[data-radar-card='{first_id}']")).to_have_count(1)
+    expect(page.locator("#graph-radar-tags [data-radar-tag='量子力学']")).to_be_visible()
+    expect(page.locator("#graph-radar-tag-stats")).to_be_visible()
+
+    # Click #量子力学 in the radar tag bar -> focuses cluster & exposes weak peer for Socratic Tutor
+    page.click("#graph-radar-tags [data-radar-tag='量子力学']")
+    tutor_btn = page.locator(f"#graph-radar-weak [data-tutor-card='{first_id}']")
+    expect(tutor_btn).to_be_visible()
+
+    # Inline AI Tags button works cleanly in MOCK_AI mode
+    page.click("#note-tag-ai-btn")
+    expect(page.locator("#note-tag-pills .note-tag-pill")).not_to_have_count(0)
+
+    # Sidebar tag filter filters note list and persists after reload
+    page.reload(wait_until="networkidle")
+    expect(page.locator("#notes-tags .notes-tag[data-tag='量子力学']")).to_be_visible()
+    page.click("#notes-tags .notes-tag[data-tag='量子力学']")
+    expect(page.locator("#notes-list .notes-item")).to_have_count(2)
+
+    # Removing tag updates pills and radar immediately
+    open_note(page, "定态薛定谔方程")
+    page.click("#note-tag-pills [data-remove-tag='量子力学']")
+    expect(page.locator("#note-tag-pills [data-filter-tag='量子力学']")).to_have_count(0)
+
+
 def test_theme_and_language_switch(page: Page):
     page.select_option("#theme-select", "night")
     assert page.evaluate("() => document.documentElement.dataset.theme") == "night"

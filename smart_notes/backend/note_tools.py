@@ -64,11 +64,20 @@ _ATTACHMENT_NAME = re.compile(r"^[0-9a-f]{32}\.(?:png|jpg|webp|gif|pdf)$")
 
 
 class NoteService:
-    def __init__(self, database: Database, timezone, provider: AIProvider, ai_settings=None):
+    def __init__(
+        self,
+        database: Database,
+        timezone,
+        provider: AIProvider,
+        ai_settings=None,
+        *,
+        mock_ai: bool = False,
+    ):
         self.database = database
         self.timezone = timezone
         self.provider = provider
         self.ai_settings = ai_settings
+        self.mock_ai = mock_ai
         self.image_dir = Path(database.path).parent / "note-images"
         self._jobs: dict[str, dict] = {}
         self._job_tasks: dict[str, asyncio.Task] = {}
@@ -778,6 +787,24 @@ class NoteService:
 
     async def ai_tags(self, note_id: int) -> dict:
         note = self._require(note_id)
+        if self.mock_ai:
+            extracted: list[str] = list(note.get("tags") or [])
+            content = note.get("content") or ""
+            domain_match = re.search(r"(?m)^domain\s*:\s*(.+)$", content)
+            if domain_match:
+                extracted.append(domain_match.group(1).strip().strip("\"'"))
+            for link in self.extract_links(content)[:2]:
+                extracted.append(link)
+            title_words = [
+                tok for tok in re.split(r"[\s·：:（）()\-—/]+", note.get("title") or "")
+                if len(tok.strip()) >= 2
+            ]
+            extracted.extend(title_words[:2])
+            if not extracted:
+                extracted.append("理工科笔记")
+            tags = self._clean_tags(extracted)[:6]
+            self.update(note_id, tags=tags)
+            return {"tags": tags}
         prompt = f"标题：{note['title']}\n\n正文：\n{note['content'] or '（空）'}"
         try:
             raw = await self.provider.send_message(f"notes-tags-{note_id}", prompt, system=TAGS_SYSTEM)

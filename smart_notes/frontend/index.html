@@ -141,6 +141,13 @@
           </div>
           <input id="note-scan-file" type="file" accept="image/png,image/jpeg,image/webp,image/gif,application/pdf" hidden>
         </div>
+        <div id="note-tag-bar" class="note-tag-bar" hidden>
+          <span class="note-tag-bar-label" data-ui-copy="标签">标签</span>
+          <div id="note-tag-pills" class="note-tag-pills"></div>
+          <input id="note-tag-input" class="note-tag-input" type="text" list="notes-tag-datalist" placeholder="＋ 添加标签，回车确认…" aria-label="添加笔记标签">
+          <datalist id="notes-tag-datalist"></datalist>
+          <button id="note-tag-ai-btn" class="quiet note-tag-ai-btn" type="button" title="根据内容自动提炼标签">✨ AI 标签</button>
+        </div>
         <div id="note-ink-bar" class="note-ink-bar" hidden>
           <div class="notes-toolgroup" data-inkgroup="1">
             <button class="notes-tool group-main" id="ink-tool-main" data-inktool="pen" type="button"><span class="notes-tool-label">钢笔</span></button>
@@ -393,7 +400,9 @@
         </div>
         <div class="notes-ctx-pane" data-ctx-pane="graph">
           <section class="notes-block radar-block">
-            <h3><span>知识依赖雷达（1~2 跳）</span></h3>
+            <h3><span>知识依赖雷达（按标签 · 1~2 跳）</span></h3>
+            <div id="graph-radar-tags" class="graph-radar-tags" role="group" aria-label="按标签聚焦知识依赖雷达"></div>
+            <div id="graph-radar-tag-stats" class="graph-radar-tag-stats" hidden></div>
             <div class="radar-canvas-wrap">
               <svg id="graph-radar-svg" class="graph-radar-svg" viewBox="0 0 310 170" role="img" aria-label="有向知识依赖局部图谱"></svg>
               <div id="graph-radar-tooltip" class="graph-radar-tooltip" hidden></div>
@@ -598,6 +607,10 @@
           <select id="note-new-category-select">
             <option value="">未分类</option>
           </select>
+        </label>
+        <label class="note-new-field">
+          <span>标签（可选，逗号分隔）</span>
+          <input id="note-new-tags-input" type="text" list="notes-tag-datalist" placeholder="如：量子力学, 波动方程">
         </label>
       </div>
       <div class="note-new-templates-wrap" id="note-new-templates-wrap">

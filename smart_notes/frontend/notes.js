@@ -140,11 +140,31 @@ let view = 'edit';
 let activeTag = '';
 let activeGroup = '';
 let activeMastery = '';
+let currentTags = [];
 let activeCategoryId = null; // null=all, 0=uncategorized, >0=notebook or section id
 let categoryTree = { notebooks: [], uncategorizedCount: 0 };
 const collapsedNotebooks = new Set();
 let customGroups = loadCustomGroups();
 const localStore = window.SmartNotesStorage ? window.SmartNotesStorage.createStorage() : null;
+
+function mergeTagLists(...sources) {
+  const out = [];
+  const seen = new Set();
+  for (const src of sources) {
+    const arr = Array.isArray(src)
+      ? src
+      : (typeof src === 'string' ? src.split(/[,，\s]+/) : []);
+    for (const raw of arr) {
+      const cleaned = String(raw || '').trim().replace(/^#/, '').slice(0, 40);
+      if (!cleaned) continue;
+      const key = cleaned.toLocaleLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(cleaned);
+    }
+  }
+  return out;
+}
 
 function enrichNoteMeta(note) {
   if (!note) return note;
@@ -152,10 +172,13 @@ function enrichNoteMeta(note) {
     ? note.hybridData.markdown
     : (note.content || '');
   const parsed = window.SmartNotesStem ? window.SmartNotesStem.parseFrontmatter(rawContent) : { metadata: {} };
+  const mergedMeta = { ...(note.metadata || {}), ...(parsed.metadata || {}) };
+  const mergedTags = mergeTagLists(note.tags, mergedMeta.tags);
   return {
     ...note,
-    metadata: { ...(note.metadata || {}), ...(parsed.metadata || {}) },
-    templateType: note.templateType || parsed.metadata?.template || 'blank',
+    tags: mergedTags,
+    metadata: mergedMeta,
+    templateType: note.templateType || mergedMeta?.template || 'blank',
   };
 }
 
@@ -1504,19 +1527,73 @@ function setFilterSummary(kind, label, count) {
 
 function renderTags() {
   const counts = new Map();
-  notes.forEach(note => note.tags.forEach(tag => counts.set(tag, (counts.get(tag) || 0) + 1)));
+  notes.forEach(note => (note.tags || []).forEach(tag => counts.set(tag, (counts.get(tag) || 0) + 1)));
   const box = $('#notes-tags');
   const section = document.querySelector('.notes-filter[data-filter-section="tags"]');
-  if (!counts.size && !activeTag) {
-    box.innerHTML = '';
-    if (section) section.hidden = true;
+  if (section) section.hidden = false;
+  const entries = [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'zh'));
+  const datalist = $('#notes-tag-datalist');
+  if (datalist) {
+    datalist.innerHTML = entries.map(([tag]) => `<option value="${escapeHtml(tag)}"></option>`).join('');
+  }
+  if (!entries.length && !activeTag) {
+    box.innerHTML = `<span class="notes-meta">${language === 'en' ? 'No tags yet — add tags above a note' : '暂无标签，可在笔记顶部栏快速添加'}</span>`;
+    setFilterSummary('tags', uiText('全部'), 0);
     return;
   }
-  if (section) section.hidden = false;
-  const entries = [...counts.entries()].sort((a, b) => b[1] - a[1]);
   box.innerHTML = `<button class="notes-tag ${activeTag ? '' : 'active'}" data-tag="">${uiText("全部")}</button>` +
-    entries.map(([tag, count]) => `<button class="notes-tag ${activeTag === tag ? 'active' : ''}" data-tag="${escapeHtml(tag)}">${escapeHtml(tag)} <b>${count}</b></button>`).join('');
-  setFilterSummary('tags', activeTag || uiText("全部"), entries.length);
+    entries.map(([tag, count]) => `<button class="notes-tag ${activeTag === tag ? 'active' : ''}" data-tag="${escapeHtml(tag)}">#${escapeHtml(tag)} <b>${count}</b></button>`).join('');
+  setFilterSummary('tags', activeTag ? `#${activeTag}` : uiText("全部"), entries.length);
+}
+
+function renderEditorTagBar() {
+  const bar = $('#note-tag-bar');
+  const pills = $('#note-tag-pills');
+  if (!bar || !pills) return;
+  bar.hidden = currentId === null;
+  if (currentId === null) {
+    pills.innerHTML = '';
+    return;
+  }
+  pills.innerHTML = currentTags.map(tag => `
+    <span class="note-tag-pill">
+      <button type="button" class="note-tag-pill-text" data-filter-tag="${escapeHtml(tag)}" title="点击按此标签筛选并聚焦知识雷达">#${escapeHtml(tag)}</button>
+      <button type="button" class="note-tag-pill-del" data-remove-tag="${escapeHtml(tag)}" aria-label="移除标签 ${escapeHtml(tag)}">×</button>
+    </span>
+  `).join('');
+  const ctxTags = $('#note-tags');
+  if (ctxTags) {
+    ctxTags.innerHTML = currentTags.length
+      ? currentTags.map(tag => `<span class="notes-tag">#${escapeHtml(tag)}</span>`).join('')
+      : '<span class="notes-meta">' + uiText("（没有标签，点「AI 标签」生成）") + '</span>';
+  }
+}
+
+async function addNoteTags(raw) {
+  if (currentId === null) return;
+  const next = mergeTagLists(currentTags, raw);
+  if (next.length === currentTags.length) return;
+  currentTags = next;
+  notes = notes.map(n => n.id === currentId ? { ...n, tags: [...currentTags] } : n);
+  renderEditorTagBar();
+  renderTags();
+  renderList();
+  window.dispatchEvent(new CustomEvent('smartnotes:tags-changed', { detail: { noteId: currentId, tags: currentTags } }));
+  await saveNote(true);
+}
+
+async function removeNoteTag(tag) {
+  if (currentId === null) return;
+  const target = String(tag || '').toLocaleLowerCase();
+  const next = currentTags.filter(t => t.toLocaleLowerCase() !== target);
+  if (next.length === currentTags.length) return;
+  currentTags = next;
+  notes = notes.map(n => n.id === currentId ? { ...n, tags: [...currentTags] } : n);
+  renderEditorTagBar();
+  renderTags();
+  renderList();
+  window.dispatchEvent(new CustomEvent('smartnotes:tags-changed', { detail: { noteId: currentId, tags: currentTags } }));
+  await saveNote(true);
 }
 
 function loadCustomGroups() {
@@ -1829,11 +1906,13 @@ function clearEditor() {
   inkUndoStack = [];
   currentEditorMode = 'hybrid';
   currentCategoryId = null;
+  currentTags = [];
   $('#note-title').value = '';
   $('#note-content').value = '';
   $('#note-preview').innerHTML = '';
   if ($('#note-category-select')) $('#note-category-select').value = '';
   if ($('#note-mode-badge')) $('#note-mode-badge').hidden = true;
+  renderEditorTagBar();
   window.NotesHybridLayer?.clear();
   window.NotesHybridLayer?.setVisible(false);
   window.NotesWhiteboard?.setVisible(false);
@@ -1946,9 +2025,11 @@ async function openNote(id) {
   currentId = detail.id;
   currentEditorMode = detail.editorMode === 'whiteboard' ? 'whiteboard' : 'hybrid';
   currentCategoryId = detail.categoryId || null;
+  currentTags = mergeTagLists(detail.tags);
   if ($('#note-category-select')) {
     $('#note-category-select').value = currentCategoryId ? String(currentCategoryId) : '';
   }
+  renderEditorTagBar();
 
   if (currentEditorMode === 'whiteboard') {
     noteInk = [];
@@ -2089,6 +2170,7 @@ async function saveNote(silent = false, options = {}) {
     payload = {
       title: titleVal,
       content: '',
+      tags: currentTags,
       editorMode: 'whiteboard',
       whiteboardData: wbData,
       categoryId: currentCategoryId ? Number(currentCategoryId) : 0,
@@ -2096,9 +2178,13 @@ async function saveNote(silent = false, options = {}) {
   } else {
     const fullContent = $('#note-content').value + paperComment() + boxComment() + inkComment();
     const floatingObjects = window.NotesHybridLayer ? window.NotesHybridLayer.getObjects() : [];
+    const parsedFm = window.SmartNotesStem ? window.SmartNotesStem.parseFrontmatter(fullContent) : { metadata: {} };
+    const mergedTags = mergeTagLists(currentTags, parsedFm.metadata?.tags);
+    currentTags = mergedTags;
     payload = {
       title: titleVal,
       content: fullContent,
+      tags: mergedTags,
       editorMode: 'hybrid',
       hybridData: { markdown: fullContent, floatingObjects },
       categoryId: currentCategoryId ? Number(currentCategoryId) : 0,
@@ -2145,6 +2231,8 @@ async function saveNote(silent = false, options = {}) {
         })
       : note);
     renderList();
+    renderTags();
+    renderEditorTagBar();
     renderContext(detail);
     if (currentEditorMode === 'whiteboard') {
       window.NotesWhiteboard?.renderLinksBar();
@@ -2190,11 +2278,15 @@ async function runTags() {
   showProgress(text.generating);
   try {
     const result = await request(`/api/notes/${currentId}/ai/tags`, {method: 'POST'});
-    notes = notes.map(note => note.id === currentId ? {...note, tags: result.tags} : note);
+    currentTags = mergeTagLists(result.tags);
+    notes = notes.map(note => note.id === currentId ? {...note, tags: currentTags} : note);
+    if (localStore) {
+      const cur = notes.find(n => n.id === currentId);
+      if (cur) await localStore.saveCard(cur);
+    }
+    renderEditorTagBar();
     renderTags(); renderList();
-    $('#note-tags').innerHTML = result.tags.length
-      ? result.tags.map(tag => `<span class="notes-tag">${escapeHtml(tag)}</span>`).join('')
-      : '<span class="notes-meta">' + uiText("（没有生成标签）") + '</span>';
+    window.dispatchEvent(new CustomEvent('smartnotes:tags-changed', { detail: { noteId: currentId, tags: currentTags } }));
     $('#notes-status').textContent = text.saved;
   } catch (error) { $('#notes-status').textContent = text.aiFailed + error.message; }
   finally { hideProgress(); }
@@ -3983,7 +4075,33 @@ $('#notes-tags').addEventListener('click', event => {
   if (!button) return;
   activeTag = button.dataset.tag || '';
   renderTags(); renderList();
+  window.dispatchEvent(new CustomEvent('smartnotes:tag-filter-changed', { detail: { tag: activeTag } }));
 });
+$('#note-tag-input')?.addEventListener('keydown', async event => {
+  if (event.key === 'Enter' || event.key === ',' || event.key === '，') {
+    event.preventDefault();
+    const input = event.currentTarget;
+    const raw = input.value.trim();
+    if (!raw) return;
+    input.value = '';
+    await addNoteTags(raw);
+  }
+});
+$('#note-tag-pills')?.addEventListener('click', async event => {
+  const delBtn = event.target.closest('[data-remove-tag]');
+  if (delBtn) {
+    await removeNoteTag(delBtn.dataset.removeTag);
+    return;
+  }
+  const filterBtn = event.target.closest('[data-filter-tag]');
+  if (filterBtn) {
+    const chosen = filterBtn.dataset.filterTag || '';
+    activeTag = activeTag === chosen ? '' : chosen;
+    renderTags(); renderList();
+    window.dispatchEvent(new CustomEvent('smartnotes:tag-filter-changed', { detail: { tag: activeTag } }));
+  }
+});
+$('#note-tag-ai-btn')?.addEventListener('click', () => runTags());
 $('#notes-groups').addEventListener('click', async event => {
   const toggleBtn = event.target.closest('[data-nb-toggle]');
   if (toggleBtn) {
@@ -4144,6 +4262,7 @@ $('#note-new').addEventListener('click', () => {
   const modal = $('#note-new-modal');
   if (!modal) return;
   if ($('#note-new-title-input')) $('#note-new-title-input').value = '';
+  if ($('#note-new-tags-input')) $('#note-new-tags-input').value = activeTag || '';
   renderCategorySelects();
   renderTemplateMetaFields($('#note-template')?.value || 'concept');
   if (typeof modal.showModal === 'function') modal.showModal();
@@ -4159,6 +4278,7 @@ $('#note-new-modal-close')?.addEventListener('click', () => {
 async function createNoteWithMode(mode, explicitTpl = null, explicitMeta = null) {
   const modal = $('#note-new-modal');
   const titleInput = ($('#note-new-title-input')?.value || '').trim();
+  const initialTags = mergeTagLists($('#note-new-tags-input')?.value || '');
   const catVal = $('#note-new-category-select')?.value;
   const categoryId = catVal ? Number(catVal) : undefined;
   const sel = document.querySelector('#note-template');
@@ -4167,8 +4287,8 @@ async function createNoteWithMode(mode, explicitTpl = null, explicitMeta = null)
   const title = titleInput || (mode === 'whiteboard' ? uiText('未命名白板') : tpl.title);
   const content = mode === 'whiteboard' ? '' : tpl.content;
   const body = mode === 'whiteboard'
-    ? { title, content: '', editorMode: 'whiteboard', whiteboardData: { elements: [], appState: { panX: 0, panY: 0, zoom: 1 }, files: {}, frames: [], edges: [] }, categoryId }
-    : { title, content, editorMode: 'hybrid', hybridData: { markdown: content, floatingObjects: [] }, categoryId };
+    ? { title, content: '', tags: initialTags, editorMode: 'whiteboard', whiteboardData: { elements: [], appState: { panX: 0, panY: 0, zoom: 1 }, files: {}, frames: [], edges: [] }, categoryId }
+    : { title, content, tags: initialTags, editorMode: 'hybrid', hybridData: { markdown: content, floatingObjects: [] }, categoryId };
   let created;
   try {
     created = await request('/api/notes', {
@@ -4425,11 +4545,11 @@ $('#notes-toggle-right').addEventListener('click', () => { collapseState.right =
 applyCollapse(false);
 
 /* ---------- collapsible group / tag filters ---------- */
-const filterCollapseState = {groups: true, tags: true};
+const filterCollapseState = {groups: false, tags: false};
 try {
   const savedFilters = JSON.parse(localStorage.getItem('smart-notes-filter-collapse') || '{}');
-  filterCollapseState.groups = savedFilters.groups !== false;
-  filterCollapseState.tags = savedFilters.tags !== false;
+  if (typeof savedFilters.groups === 'boolean') filterCollapseState.groups = savedFilters.groups;
+  if (typeof savedFilters.tags === 'boolean') filterCollapseState.tags = savedFilters.tags;
 } catch (_) { /* ignore malformed state */ }
 function applyFilterCollapse(kind) {
   const section = document.querySelector(`.notes-filter[data-filter-section="${kind}"]`);
@@ -5217,6 +5337,15 @@ window.SmartNotesApp = {
   getCurrentNote: () => notes.find(n => n.id === currentId) || null,
   getCurrentMode: () => currentEditorMode,
   getCategories: () => categoryTree,
+  getActiveTag: () => activeTag,
+  setActiveTag: tag => {
+    activeTag = String(tag || '');
+    renderTags();
+    renderList();
+    window.dispatchEvent(new CustomEvent('smartnotes:tag-filter-changed', { detail: { tag: activeTag } }));
+  },
+  addNoteTags,
+  removeNoteTag,
   getContent: () => $('#note-content')?.value || '',
   setContent: (val, { markDirty = true, render = true } = {}) => {
     const area = $('#note-content');

@@ -14,7 +14,47 @@
     depends_on: { label: '前置依赖', color: '#64748b', dash: [7, 5], width: 2.2 },
     conflicts: { label: '反例/冲突', color: '#dc2626', dash: [], width: 2.6 },
     evidences: { label: '实验验证', color: '#16a34a', dash: [], width: 2.4 },
+    tag: { label: '同标签', color: '#0d9488', dash: [3, 3], width: 1.6 },
   };
+
+  function normalizeCardTags(card) {
+    const out = [];
+    const seen = new Set();
+    const push = raw => {
+      const t = String(raw || '').trim().replace(/^#/, '');
+      if (!t) return;
+      const key = t.toLowerCase();
+      if (seen.has(key)) return;
+      seen.add(key);
+      out.push(t);
+    };
+    if (Array.isArray(card?.tags)) card.tags.forEach(push);
+    const metaTags = card?.metadata?.tags;
+    if (Array.isArray(metaTags)) metaTags.forEach(push);
+    else if (typeof metaTags === 'string') metaTags.split(/[,，]/).forEach(push);
+    return out;
+  }
+
+  function buildTagClusters(allCards = []) {
+    const map = new Map();
+    for (const card of allCards || []) {
+      const tags = normalizeCardTags(card);
+      const mastery = card?.metadata?.mastery || 'learning';
+      for (const tag of tags) {
+        const key = tag.toLowerCase();
+        if (!map.has(key)) {
+          map.set(key, { tag, count: 0, mastered: 0, learning: 0, unknown: 0, cardIds: [] });
+        }
+        const entry = map.get(key);
+        entry.count += 1;
+        entry.cardIds.push(String(card.id));
+        if (mastery === 'mastered') entry.mastered += 1;
+        else if (mastery === 'unknown') entry.unknown += 1;
+        else entry.learning += 1;
+      }
+    }
+    return [...map.values()].sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag, 'zh'));
+  }
 
   function stripFrontmatter(md) {
     return String(md || '').replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, '').trim();
@@ -383,16 +423,20 @@
     return { newNodes, newEdges, newFrame };
   }
 
-  /* ---------- 6. 1~2 Hop Directed Knowledge Dependency Radar ---------- */
-  function buildLocalDependencyGraph(centerCardId, allCards = [], globalEdges = [], maxHops = 2) {
-    const centerKey = String(centerCardId);
-    const byId = new Map((allCards || []).map(c => [String(c.id), c]));
-    const byTitle = new Map((allCards || []).map(c => [String(c.title || '').trim().toLowerCase(), c]));
-    if (!byId.has(centerKey)) {
-      return { centerId: centerKey, nodes: [], edges: [], weakPrerequisites: [] };
-    }
+  /* ---------- 6. 1~2 Hop Directed & Tag-Driven Knowledge Dependency Radar ---------- */
+  function buildLocalDependencyGraph(centerCardId, allCards = [], globalEdges = [], maxHops = 2, options = {}) {
+    const opts = options && typeof options === 'object' ? options : {};
+    const filterTag = String(opts.filterTag || '').trim();
+    const filterTagLower = filterTag.toLowerCase();
+    const includeTagLinks = opts.includeTagLinks !== false;
 
-    // Collect directed relations: source -> target (meaning source leads to target; for depends_on, B depends_on A => A is upstream of B)
+    const cards = Array.isArray(allCards) ? allCards : [];
+    const byId = new Map(cards.map(c => [String(c.id), c]));
+    const byTitle = new Map(cards.map(c => [String(c.title || '').trim().toLowerCase(), c]));
+    const tagsById = new Map(cards.map(c => [String(c.id), normalizeCardTags(c)]));
+    const tagClusters = buildTagClusters(cards);
+
+    // Collect directed relations: source -> target (for depends_on, B depends_on A => A is upstream of B)
     const dirEdges = [];
     const seenEdge = new Set();
     const addEdge = (fromId, toId, type, label = '') => {
@@ -407,22 +451,21 @@
 
     // 1) Explicit typed edges from globalEdges and embedded whiteboardData.edges
     const collectedEdges = [...(globalEdges || [])];
-    for (const card of allCards || []) {
+    for (const card of cards) {
       const wbEdges = card.whiteboardData?.edges || [];
       for (const e of wbEdges) collectedEdges.push(e);
     }
     for (const e of collectedEdges) {
       if (!e || !e.sourceCardId || !e.targetCardId) continue;
       if (e.type === 'depends_on') {
-        // source depends_on target => target is upstream prerequisite of source
         addEdge(e.targetCardId, e.sourceCardId, 'depends_on', e.label || '前置依赖');
       } else {
         addEdge(e.sourceCardId, e.targetCardId, e.type || 'derives', e.label || '');
       }
     }
 
-    // 2) Implicit wiki biLinks: if A mentions [[B]], A -> B (B is referenced / prerequisite context, A derives/uses B)
-    for (const card of allCards || []) {
+    // 2) Implicit wiki biLinks: if A mentions [[B]], B is upstream context for A
+    for (const card of cards) {
       for (const linkTitle of card.biLinks || []) {
         const target = byTitle.get(String(linkTitle).trim().toLowerCase());
         if (target) {
@@ -431,9 +474,7 @@
       }
     }
 
-    // BFS upstream (predecessors) & downstream (successors) up to maxHops
-    const nodeInfo = new Map();
-    const toNode = (id, hop, role) => {
+    const toNode = (id, hop, role, sharedTags = []) => {
       const c = byId.get(id);
       const resolved = resolveCardNode({ kind: 'card', cardId: id }, byId);
       return {
@@ -442,21 +483,132 @@
         mastery: resolved.mastery,
         domain: resolved.domain,
         excerpt: resolved.excerpt,
+        tags: tagsById.get(id) || [],
+        sharedTags,
         hop,
-        role, // 'center' | 'upstream' | 'downstream'
+        role, // 'center' | 'upstream' | 'downstream' | 'tag_peer'
       };
     };
 
-    nodeInfo.set(centerKey, toNode(centerKey, 0, 'center'));
+    // Tag-filtered cluster mode: focus radar on all cards carrying filterTag
+    if (filterTagLower) {
+      const tagCards = cards.filter(c =>
+        (tagsById.get(String(c.id)) || []).some(t => t.toLowerCase() === filterTagLower)
+      );
+      if (!tagCards.length) {
+        return {
+          centerId: centerCardId ? String(centerCardId) : '',
+          activeTag: filterTag,
+          nodes: [],
+          edges: [],
+          weakPrerequisites: [],
+          weakTagPeers: [],
+          tagClusters,
+        };
+      }
+      const tagIdSet = new Set(tagCards.map(c => String(c.id)));
+      const requestedCenter = centerCardId !== null && centerCardId !== undefined ? String(centerCardId) : '';
+      let centerKey = tagIdSet.has(requestedCenter) ? requestedCenter : '';
+      if (!centerKey) {
+        // Pick highest-degree card inside the tag cluster as anchor
+        const deg = new Map(tagCards.map(c => [String(c.id), 0]));
+        for (const e of dirEdges) {
+          if (tagIdSet.has(e.from) && tagIdSet.has(e.to)) {
+            deg.set(e.from, (deg.get(e.from) || 0) + 1);
+            deg.set(e.to, (deg.get(e.to) || 0) + 1);
+          }
+        }
+        centerKey = [...deg.entries()].sort((a, b) => b[1] - a[1])[0][0];
+      }
 
-    // Upstream BFS (follow incoming edges: e.to === cur -> e.from is upstream)
+      const nodeInfo = new Map();
+      nodeInfo.set(centerKey, toNode(centerKey, 0, 'center', [filterTag]));
+      const clusterDirEdges = dirEdges.filter(e => tagIdSet.has(e.from) && tagIdSet.has(e.to));
+
+      // Upstream & downstream within the tag cluster
+      let frontier = [centerKey];
+      for (let hop = 1; hop <= maxHops; hop++) {
+        const next = [];
+        for (const cur of frontier) {
+          for (const e of clusterDirEdges) {
+            if (e.to === cur && !nodeInfo.has(e.from)) {
+              nodeInfo.set(e.from, toNode(e.from, hop, 'upstream', [filterTag]));
+              next.push(e.from);
+            }
+          }
+        }
+        frontier = next;
+      }
+      frontier = [centerKey];
+      for (let hop = 1; hop <= maxHops; hop++) {
+        const next = [];
+        for (const cur of frontier) {
+          for (const e of clusterDirEdges) {
+            if (e.from === cur && !nodeInfo.has(e.to)) {
+              nodeInfo.set(e.to, toNode(e.to, hop, 'downstream', [filterTag]));
+              next.push(e.to);
+            }
+          }
+        }
+        frontier = next;
+      }
+
+      // Remaining cards in the same tag become tag_peer nodes linked to center
+      const tagEdges = [];
+      for (const c of tagCards) {
+        const id = String(c.id);
+        if (!nodeInfo.has(id)) {
+          nodeInfo.set(id, toNode(id, 1, 'tag_peer', [filterTag]));
+          tagEdges.push({ from: centerKey, to: id, type: 'tag', label: `#${filterTag}` });
+        }
+      }
+
+      const nodes = [...nodeInfo.values()];
+      const weakPrerequisites = nodes.filter(
+        n => n.role === 'upstream' && (n.mastery === 'unknown' || n.mastery === 'learning')
+      );
+      const weakTagPeers = nodes.filter(
+        n => n.role === 'tag_peer' && (n.mastery === 'unknown' || n.mastery === 'learning')
+      );
+      return {
+        centerId: centerKey,
+        activeTag: filterTag,
+        nodes,
+        edges: [...clusterDirEdges, ...tagEdges],
+        weakPrerequisites,
+        weakTagPeers,
+        tagClusters,
+      };
+    }
+
+    const centerKey = String(centerCardId ?? '');
+    if (!byId.has(centerKey)) {
+      return {
+        centerId: centerKey,
+        activeTag: '',
+        nodes: [],
+        edges: [],
+        weakPrerequisites: [],
+        weakTagPeers: [],
+        tagClusters,
+      };
+    }
+
+    const centerTags = tagsById.get(centerKey) || [];
+    const centerTagSet = new Set(centerTags.map(t => t.toLowerCase()));
+    const sharedWithCenter = id => (tagsById.get(id) || []).filter(t => centerTagSet.has(t.toLowerCase()));
+
+    // BFS upstream (predecessors) & downstream (successors) up to maxHops
+    const nodeInfo = new Map();
+    nodeInfo.set(centerKey, toNode(centerKey, 0, 'center', centerTags));
+
     let frontier = [centerKey];
     for (let hop = 1; hop <= maxHops; hop++) {
       const next = [];
       for (const cur of frontier) {
         for (const e of dirEdges) {
           if (e.to === cur && !nodeInfo.has(e.from)) {
-            nodeInfo.set(e.from, toNode(e.from, hop, 'upstream'));
+            nodeInfo.set(e.from, toNode(e.from, hop, 'upstream', sharedWithCenter(e.from)));
             next.push(e.from);
           }
         }
@@ -464,14 +616,13 @@
       frontier = next;
     }
 
-    // Downstream BFS (follow outgoing edges: e.from === cur -> e.to is downstream)
     frontier = [centerKey];
     for (let hop = 1; hop <= maxHops; hop++) {
       const next = [];
       for (const cur of frontier) {
         for (const e of dirEdges) {
           if (e.from === cur && !nodeInfo.has(e.to)) {
-            nodeInfo.set(e.to, toNode(e.to, hop, 'downstream'));
+            nodeInfo.set(e.to, toNode(e.to, hop, 'downstream', sharedWithCenter(e.to)));
             next.push(e.to);
           }
         }
@@ -479,18 +630,53 @@
       frontier = next;
     }
 
+    // 3) Tag-driven co-occurrence peers (cards sharing >= 1 tag with center)
+    const tagEdges = [];
+    if (includeTagLinks && centerTagSet.size) {
+      const peers = [];
+      for (const card of cards) {
+        const id = String(card.id);
+        if (id === centerKey) continue;
+        const shared = sharedWithCenter(id);
+        if (!shared.length) continue;
+        if (!nodeInfo.has(id)) {
+          peers.push({ id, shared });
+        }
+      }
+      // Prioritize cards sharing more tags, cap at 8 peers so SVG stays clean
+      peers.sort((a, b) => b.shared.length - a.shared.length);
+      for (const peer of peers.slice(0, 8)) {
+        nodeInfo.set(peer.id, toNode(peer.id, 1, 'tag_peer', peer.shared));
+        tagEdges.push({
+          from: centerKey,
+          to: peer.id,
+          type: 'tag',
+          label: peer.shared.map(t => `#${t}`).join(' '),
+        });
+      }
+    }
+
     const visibleIds = new Set(nodeInfo.keys());
-    const visibleEdges = dirEdges.filter(e => visibleIds.has(e.from) && visibleIds.has(e.to));
+    const visibleEdges = [
+      ...dirEdges.filter(e => visibleIds.has(e.from) && visibleIds.has(e.to)),
+      ...tagEdges,
+    ];
     const nodes = [...nodeInfo.values()];
     const weakPrerequisites = nodes.filter(
       n => n.role === 'upstream' && (n.mastery === 'unknown' || n.mastery === 'learning')
     );
+    const weakTagPeers = nodes.filter(
+      n => n.role === 'tag_peer' && (n.mastery === 'unknown' || n.mastery === 'learning')
+    );
 
     return {
       centerId: centerKey,
+      activeTag: '',
       nodes,
       edges: visibleEdges,
       weakPrerequisites,
+      weakTagPeers,
+      tagClusters,
     };
   }
 
@@ -542,6 +728,8 @@
 
   return {
     EDGE_TYPES,
+    normalizeCardTags,
+    buildTagClusters,
     resolveCardNode,
     findBoardsReferencingCard,
     computeSnapAlignment,

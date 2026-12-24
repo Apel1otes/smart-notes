@@ -69,7 +69,9 @@ def create_app(
 
     ai_settings_store = AISettingsStore(settings.database_path.parent / "ai-settings.json", settings)
     ai_provider = provider or OpenAICompatibleProvider(settings, ai_settings_store)
-    note_service = NoteService(database, settings.timezone, ai_provider, ai_settings_store)
+    note_service = NoteService(
+        database, settings.timezone, ai_provider, ai_settings_store, mock_ai=settings.mock_ai
+    )
     copilot_service = AICopilotService(ai_provider, mock_ai=settings.mock_ai)
 
     app = FastAPI(title="智慧笔记 · Smart Notes", version=APP_BUILD)
