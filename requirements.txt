@@ -1,0 +1,8 @@
+fastapi>=0.115,<1
+httpx>=0.27,<1
+uvicorn[standard]>=0.30,<1
+tzdata>=2025.2
+pypdfium2>=4
+Pillow>=10
+# PDF 导出（Markdown 预览转 PDF）使用系统 Edge，可选依赖。
+playwright>=1.40

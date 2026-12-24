@@ -1,0 +1,37 @@
+{
+  "schema_version": 1,
+  "id": "smart-notes",
+  "name": "智慧笔记",
+  "version": "1.0.0",
+  "description": "将独立的智慧笔记服务接入 AI Life OS 插件中心：支持搜索笔记、查看标签以及手动新建笔记。",
+  "base_url": "http://127.0.0.1:8010",
+  "homepage": "http://127.0.0.1:8010/",
+  "health_path": "/api/health",
+  "auth_type": "none",
+  "actions": [
+    {
+      "id": "search_notes",
+      "name": "搜索笔记",
+      "description": "按关键词 query（可选）和标签 tag（可选）搜索并列出本机智慧笔记，返回标题、正文与标签。",
+      "method": "GET",
+      "path": "/api/notes",
+      "risk": "read"
+    },
+    {
+      "id": "list_tags",
+      "name": "列出笔记标签",
+      "description": "列出本机智慧笔记使用过的所有标签及数量。",
+      "method": "GET",
+      "path": "/api/notes/tags",
+      "risk": "read"
+    },
+    {
+      "id": "create_note",
+      "name": "新建笔记",
+      "description": "创建一篇新笔记。参数：title（必填）、content、tags（字符串数组）、pinned（布尔）。",
+      "method": "POST",
+      "path": "/api/notes",
+      "risk": "write"
+    }
+  ]
+}

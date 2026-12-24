@@ -1,0 +1,621 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>智慧笔记 · Smart Notes</title>
+  <link rel="stylesheet" href="/static/style.css?v=__ASSET_VERSION__">
+  <link rel="stylesheet" href="/static/notes-notability.css?v=__ASSET_VERSION__">
+  <link rel="stylesheet" href="/static/assets/katex/katex.min.css">
+</head>
+<body>
+  <div id="version-guard" class="version-guard" hidden role="alert"><div><h2><span data-ui-copy="程序正在更新">程序正在更新</span></h2><p id="version-guard-message"><span data-ui-copy="检测到页面与后台版本不一致。">检测到页面与后台版本不一致。</span></p><button type="button" onclick="location.reload()"><span data-ui-copy="重新检查">重新检查</span></button></div></div>
+  <main class="notes-page">
+    <header>
+      <div class="page-brand">
+        <img class="brand-mark" src="/static/assets/icons/notes/notebook.png" alt="Smart Notes" draggable="false">
+        <div><p class="eyebrow">SMART NOTES</p><h1 id="notes-heading">智慧笔记</h1></div>
+      </div>
+      <div class="header-side">
+        <button id="ai-health-badge" class="status" type="button" title="AI API 设置" data-ui-title="AI API 设置">AI</button>
+        <button class="quiet" id="notes-ask-open" type="button"><span data-ui-copy="与笔记对话">与笔记对话</span></button>
+        <button class="api-settings-open" id="api-settings-open" type="button"><span data-ui-copy="AI API 设置">AI API 设置</span></button>
+        <label class="theme-control">
+          <span data-ui-copy="主题">主题</span>
+          <select id="theme-select" aria-label="主题" data-ui-aria-label="主题">
+            <option value="forest" data-ui-copy="森绿">森绿</option>
+            <option value="ocean" data-ui-copy="海蓝">海蓝</option>
+            <option value="violet" data-ui-copy="丁香紫">丁香紫</option>
+            <option value="night" data-ui-copy="暗夜">暗夜</option>
+          </select>
+        </label>
+        <button class="lang-toggle" id="lang-toggle" type="button" title="切换语言 / Switch language" data-ui-title="切换语言 / Switch language">EN</button>
+      </div>
+    </header>
+
+    <div class="notes-shell" id="notes-shell">
+      <button class="notes-edge-tab notes-edge-left" id="notes-toggle-left" type="button" aria-pressed="false" title="收起/展开左侧笔记列表" aria-label="收起或展开左侧笔记列表" data-ui-title="收起/展开左侧笔记列表" data-ui-aria-label="收起或展开左侧笔记列表">‹</button>
+      <button class="notes-edge-tab notes-edge-right" id="notes-toggle-right" type="button" aria-pressed="false" title="收起/展开右侧 AI 面板" aria-label="收起或展开右侧 AI 面板" data-ui-title="收起/展开右侧 AI 面板" data-ui-aria-label="收起或展开右侧 AI 面板">›</button>
+      <button id="notes-context-toggle" class="notes-context-toggle" type="button" aria-controls="notes-context" aria-expanded="false" title="打开 AI 面板" data-ui-title="打开 AI 面板">AI</button>
+      <div id="notes-context-backdrop" class="notes-context-backdrop" hidden></div>
+      <aside class="notes-sidebar panel">
+        <div class="notes-sidebar-head">
+          <input id="notes-search" type="search" placeholder="搜索笔记…" aria-label="搜索笔记" data-ui-aria-label="搜索笔记">
+          <button id="note-new" class="notes-new" type="button" title="新建笔记" data-ui-title="新建笔记">＋ 新建</button>
+          <div class="nb-more nb-sidebar-more">
+            <button id="nb-sidebar-more-btn" class="quiet" type="button" aria-haspopup="true" aria-expanded="false" title="导入与备份" data-ui-title="导入与备份">⋯</button>
+            <div id="nb-sidebar-more-menu" class="nb-more-menu nb-sidebar-more-menu" role="menu" hidden>
+              <button id="note-import" class="quiet" type="button" title="导入 Word / PDF" data-ui-title="导入 Word / PDF">导入 Word / PDF</button>
+              <button id="notes-export-all" class="quiet" type="button" title="导出全部笔记为 JSON 备份" data-ui-title="导出全部笔记为 JSON 备份"><span data-ui-copy="导出全部">导出全部</span></button>
+              <button id="notes-import-backup" class="quiet" type="button" title="从 JSON 备份导入笔记" data-ui-title="从 JSON 备份导入笔记"><span data-ui-copy="导入备份">导入备份</span></button>
+            </div>
+          </div>
+          <input id="note-import-file" type="file" accept=".docx,.pdf,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document" hidden>
+          <input id="notes-backup-file" type="file" accept=".json,application/json" hidden>
+        </div>
+        <section class="notes-filter" data-filter-section="groups">
+          <button class="notes-filter-head" type="button" data-filter-toggle="groups" aria-expanded="true" aria-controls="notes-groups">
+            <span class="notes-filter-title" data-ui-copy="笔记本与分区">笔记本与分区</span>
+            <span class="notes-filter-summary" id="notes-groups-summary">全部</span>
+            <span class="notes-filter-count" id="notes-groups-count"></span>
+            <span class="notes-filter-chevron" aria-hidden="true">▾</span>
+          </button>
+          <div id="notes-groups" class="notes-groups notes-tree notes-filter-body"></div>
+        </section>
+        <section class="notes-filter" data-filter-section="tags">
+          <button class="notes-filter-head" type="button" data-filter-toggle="tags" aria-expanded="true" aria-controls="notes-tags">
+            <span class="notes-filter-title" data-ui-copy="标签">标签</span>
+            <span class="notes-filter-summary" id="notes-tags-summary">全部</span>
+            <span class="notes-filter-count" id="notes-tags-count"></span>
+            <span class="notes-filter-chevron" aria-hidden="true">▾</span>
+          </button>
+          <div id="notes-tags" class="notes-tags notes-filter-body"></div>
+        </section>
+        <ul id="notes-list" class="notes-list"></ul>
+        <div id="notes-empty-state" class="notes-empty-state" hidden>
+          <img src="/static/assets/icons/notes/empty-notes.png" alt="" class="notes-empty-icon">
+          <p id="notes-list-empty" class="notes-list-empty">还没有笔记，点「新建」开始记录吧。</p>
+        </div>
+      </aside>
+
+      <section class="notes-editor panel">
+        <div class="notes-editor-head">
+          <span id="note-mode-badge" class="note-mode-badge" hidden>📝 文档混排</span>
+          <input id="note-title" class="notes-title-input" type="text" placeholder="笔记标题…" aria-label="笔记标题" data-ui-aria-label="笔记标题">
+          <div class="notes-view-tabs" role="tablist" aria-label="编辑模式" data-ui-aria-label="编辑模式">
+            <button class="notes-tab active" id="notes-tab-edit" type="button" role="tab" aria-selected="true">编辑</button>
+            <button class="notes-tab" id="notes-tab-preview" type="button" role="tab" aria-selected="false">预览</button>
+            <button class="notes-tab" id="notes-tab-draw" type="button" role="tab" aria-selected="false">画图</button>
+          </div>
+          <div class="notes-editor-actions">
+            <select id="note-category-select" class="quiet note-category-select" title="所属笔记本/分区" aria-label="所属笔记本或分区">
+              <option value="">未分类</option>
+            </select>
+            <button id="note-annotate" class="quiet" type="button" aria-pressed="false" title="手写批注模式" data-ui-title="手写批注模式"><span data-ui-copy="批注">批注</span></button>
+            <button id="note-add-box" class="quiet" type="button" title="插入文本框（Text）" data-ui-title="插入文本框（Text）"><span data-ui-copy="文本框">文本框</span></button>
+            <button id="note-save" type="button">保存</button>
+            <div class="nb-more">
+              <button id="nb-more-btn" class="quiet" type="button" aria-haspopup="true" aria-expanded="false" title="更多" data-ui-title="更多">⋯</button>
+              <div id="nb-more-menu" class="nb-more-menu" role="menu" hidden>
+            <button id="note-scan" class="quiet" type="button">手写识别</button>
+            <button id="note-ocr-ink" class="quiet" type="button"><span data-ui-copy="识别批注">识别批注</span></button>
+            <button id="note-record" class="quiet" type="button"><span data-ui-copy="录音">录音</span></button>
+            <button id="note-export-docx" class="quiet" type="button">导出 Word</button>
+            <button id="note-export-pdf" class="quiet" type="button">导出 PDF</button>
+            <button id="note-pagebreak" class="quiet" type="button"><span data-ui-copy="插入分页">插入分页</span></button>
+            <span class="pdf-zoom" id="pdf-zoom" hidden>
+              <button class="quiet" id="pdf-zoom-out" type="button" title="缩小 PDF" data-ui-title="缩小 PDF">−</button>
+              <button class="quiet" id="pdf-zoom-reset" type="button" title="重置缩放" data-ui-title="重置缩放"><span id="pdf-zoom-label">100%</span></button>
+              <button class="quiet" id="pdf-zoom-in" type="button" title="放大 PDF" data-ui-title="放大 PDF">＋</button>
+            </span>
+            <span class="pdf-zoom" id="page-nav">
+              <button class="quiet" id="page-prev" type="button" title="上一页" data-ui-title="上一页">‹</button>
+              <button class="quiet" id="page-label" type="button" title="回到第一页" data-ui-title="回到第一页"><span>1/1</span></button>
+              <button class="quiet" id="page-next" type="button" title="下一页" data-ui-title="下一页">›</button>
+            </span>
+            <label class="nb-more-row"><span data-ui-copy="纸张">纸张</span>
+              <select id="note-paper" class="quiet" aria-label="纸张样式" data-ui-aria-label="纸张样式">
+                <option value="blank" data-ui-copy="空白纸">空白纸</option>
+                <option value="lined" data-ui-copy="横线纸">横线纸</option>
+                <option value="grid" data-ui-copy="网格纸">网格纸</option>
+                <option value="dotted" data-ui-copy="点阵纸">点阵纸</option>
+              </select>
+            </label>
+            <label class="nb-more-row"><span data-ui-copy="分组">分组</span>
+              <input id="note-group" class="quiet" type="text" list="notes-group-list" placeholder="无分组" aria-label="笔记分组" data-ui-aria-label="笔记分组">
+            </label>
+            <datalist id="notes-group-list"></datalist>
+            <button id="note-pin" class="quiet" type="button"><span data-ui-copy="置顶">置顶</span></button>
+            <button id="note-delete" class="quiet danger" type="button">删除笔记</button>
+              </div>
+            </div>
+          </div>
+          <input id="note-scan-file" type="file" accept="image/png,image/jpeg,image/webp,image/gif,application/pdf" hidden>
+        </div>
+        <div id="note-ink-bar" class="note-ink-bar" hidden>
+          <div class="notes-toolgroup" data-inkgroup="1">
+            <button class="notes-tool group-main" id="ink-tool-main" data-inktool="pen" type="button"><span class="notes-tool-label">钢笔</span></button>
+            <button class="notes-tool-caret-btn" type="button" title="更多笔" aria-haspopup="true" aria-expanded="false">▾</button>
+            <div class="notes-tool-menu" role="menu" hidden>
+              <button class="notes-tool-menu-item" data-inktool="pen" type="button" role="menuitem">钢笔</button>
+              <button class="notes-tool-menu-item" data-inktool="highlighter" type="button" role="menuitem">荧光笔</button>
+              <button class="notes-tool-menu-item" data-inktool="pencil" type="button" role="menuitem">铅笔</button>
+            </div>
+          </div>
+          <button class="notes-tool" id="ink-tool-eraser" data-inktool="eraser" type="button" title="整笔擦除" data-ui-title="整笔擦除"><span data-ui-copy="橡皮">橡皮</span></button>
+          <div class="notes-toolgroup" data-inkgroup="shape">
+            <button class="notes-tool group-main" id="ink-tool-shape" data-inktool="shape" type="button" title="形状工具" data-ui-title="形状工具"><span class="notes-tool-label"><span data-ui-copy="形状">形状</span></span></button>
+            <button class="notes-tool-caret-btn" type="button" title="更多形状" aria-haspopup="true" aria-expanded="false">▾</button>
+            <div class="notes-tool-menu" role="menu" hidden>
+              <button class="notes-tool-menu-item active" data-inkshape="line" type="button" role="menuitem"><span data-ui-copy="直线">直线</span></button>
+              <button class="notes-tool-menu-item" data-inkshape="arrow" type="button" role="menuitem"><span data-ui-copy="箭头">箭头</span></button>
+              <button class="notes-tool-menu-item" data-inkshape="rect" type="button" role="menuitem"><span data-ui-copy="矩形">矩形</span></button>
+              <button class="notes-tool-menu-item" data-inkshape="ellipse" type="button" role="menuitem"><span data-ui-copy="椭圆">椭圆</span></button>
+            </div>
+          </div>
+          <button class="notes-tool" id="ink-shape-fill" type="button" aria-pressed="false" title="形状填充（矩形/椭圆）" data-ui-title="形状填充（矩形/椭圆）"><span data-ui-copy="填充">填充</span></button>
+          <button class="notes-tool" id="ink-shape-dash" type="button" aria-pressed="false" title="虚线样式" data-ui-title="虚线样式"><span data-ui-copy="虚线">虚线</span></button>
+          <button class="notes-tool" id="ink-tool-select" data-inktool="select" type="button" title="框选笔迹：拖动移动、选色改色、删除选中" data-ui-title="框选笔迹：拖动移动、选色改色、删除选中"><span data-ui-copy="框选">框选</span></button>
+          <button class="notes-tool" id="ink-lasso-free" type="button" aria-pressed="false" title="自由套索（手绘任意形状圈选）" data-ui-title="自由套索（手绘任意形状圈选）">自由套索</button>
+          <button class="notes-tool" id="ink-zoom" type="button" aria-pressed="false" title="放大书写框：在放大的小窗里写小字" data-ui-title="放大书写框：在放大的小窗里写小字">放大镜</button>
+          <button class="notes-tool" id="ink-finger-scroll" type="button" aria-pressed="false" title="手指滚动/缩放，仅触控笔书写（平板推荐）" data-ui-title="手指滚动/缩放，仅触控笔书写（平板推荐）">手指滚动</button>
+          <button class="notes-tool" id="ink-ruler-toggle" type="button" aria-pressed="false" title="标尺：沿直尺方向画直线（可拖动/旋转）" data-ui-title="标尺：沿直尺方向画直线（可拖动/旋转）"><span data-ui-copy="标尺">标尺</span></button>
+          <span class="ink-color-wrap">
+            <button type="button" class="ink-color-btn" id="ink-color-btn" title="颜色与粗细" data-ui-title="颜色与粗细"></button>
+            <div class="ink-color-popover" id="ink-color-popover" hidden>
+              <div class="ink-palette" id="ink-palette" role="group" aria-label="颜色" data-ui-aria-label="颜色">
+                <button type="button" class="ink-swatch" data-color="#e2231a" style="--sw:#e2231a"></button>
+                <button type="button" class="ink-swatch" data-color="#ef8f2f" style="--sw:#ef8f2f"></button>
+                <button type="button" class="ink-swatch" data-color="#e8c11c" style="--sw:#e8c11c"></button>
+                <button type="button" class="ink-swatch" data-color="#2e9e5b" style="--sw:#2e9e5b"></button>
+                <button type="button" class="ink-swatch" data-color="#1f6feb" style="--sw:#1f6feb"></button>
+                <button type="button" class="ink-swatch" data-color="#8a58a6" style="--sw:#8a58a6"></button>
+                <button type="button" class="ink-swatch" data-color="#22303c" style="--sw:#22303c"></button>
+                <input id="ink-color" type="color" value="#e2231a" title="自定义颜色" aria-label="自定义颜色" data-ui-title="自定义颜色" data-ui-aria-label="自定义颜色">
+              </div>
+              <label class="ink-width"><span id="ink-width-label">粗细</span><input id="ink-width" type="range" min="1" max="24" step="1" value="3"></label>
+            </div>
+          </span>
+          <span class="ink-size-wrap" id="ink-size-wrap" role="group" aria-label="笔迹粗细" data-ui-aria-label="笔迹粗细">
+            <button type="button" class="ink-size" data-width="2" title="细" data-ui-title="细"><i></i></button>
+            <button type="button" class="ink-size" data-width="5" title="中" data-ui-title="中"><i></i></button>
+            <button type="button" class="ink-size" data-width="10" title="粗" data-ui-title="粗"><i></i></button>
+            <button type="button" class="ink-size" data-width="18" title="特粗" data-ui-title="特粗"><i></i></button>
+          </span>
+          <button id="ink-undo" class="quiet" type="button"><span data-ui-copy="撤销">撤销</span></button>
+          <button id="ink-redo" class="quiet" type="button"><span data-ui-copy="重做">重做</span></button>
+          <button id="ink-delete-select" class="quiet danger" type="button" hidden><span data-ui-copy="删除选中">删除选中</span></button>
+          <button id="ink-clear" class="quiet danger" type="button">清空批注</button>
+          <button id="ink-exit" class="quiet" type="button"><span data-ui-copy="完成">完成</span></button>
+        </div>
+        <div id="hybrid-float-toolbar" class="hybrid-float-toolbar" hidden>
+          <button type="button" class="quiet hf-add-btn" data-hf-add="text" title="插入悬浮文本框">＋ 文本</button>
+          <button type="button" class="quiet hf-add-btn" data-hf-add="rect" title="插入矩形">＋ 矩形</button>
+          <button type="button" class="quiet hf-add-btn" data-hf-add="circle" title="插入圆形">＋ 圆形</button>
+          <button type="button" class="quiet hf-add-btn" data-hf-add="arrow" title="插入箭头">＋ 箭头</button>
+          <button type="button" class="quiet hf-add-btn" data-hf-add="image" title="插入或粘贴图片 (Ctrl+V)">＋ 图片</button>
+          <input id="hf-image-file" type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden>
+        </div>
+        <div class="notes-editor-body" id="notes-editor-body">
+          <textarea id="note-content" class="notes-content" placeholder="开始写点什么…  用 [[标题]] 链接笔记，用 $公式$ 或 $$公式$$ 输入 LaTeX。"></textarea>
+          <div id="wiki-autocomplete" class="wiki-autocomplete" hidden role="listbox" aria-label="关联笔记补全"></div>
+          <div id="hybrid-floating-layer" class="hybrid-floating-layer" hidden></div>
+          <div id="hf-selection-bar" class="hf-selection-bar hf-context-popover" hidden>
+            <input id="hf-obj-color" type="color" value="#1f6feb" title="对象颜色">
+            <button type="button" class="quiet" id="hf-layer-up" title="上移一层">↑</button>
+            <button type="button" class="quiet" id="hf-layer-down" title="下移一层">↓</button>
+            <button type="button" class="quiet" id="hf-layer-top" title="置于顶层">置顶</button>
+            <button type="button" class="quiet" id="hf-layer-bottom" title="置于底层">置底</button>
+            <button type="button" class="quiet danger" id="hf-obj-delete" title="删除选中对象">删除</button>
+          </div>
+          <article id="note-preview" class="notes-preview markdown" hidden></article>
+          <div id="notes-whiteboard" class="notes-whiteboard" hidden>
+            <div class="wb-toolbar">
+              <div class="wb-tools wb-capsule" role="group" aria-label="白板工具">
+                <button type="button" class="notes-tool active" data-wb-tool="select" title="选择/移动 (V)"><span>选择</span><kbd class="wb-kbd">V</kbd></button>
+                <button type="button" class="notes-tool" data-wb-tool="hand" title="抓手平移 (H)"><span>平移</span><kbd class="wb-kbd">H</kbd></button>
+                <button type="button" class="notes-tool" data-wb-tool="pen" title="自由画笔 (P)"><span>画笔</span><kbd class="wb-kbd">P</kbd></button>
+                <button type="button" class="notes-tool" data-wb-tool="rect" title="矩形 (R)"><span>矩形</span><kbd class="wb-kbd">R</kbd></button>
+                <button type="button" class="notes-tool" data-wb-tool="ellipse" title="圆形/椭圆 (O)"><span>圆形</span><kbd class="wb-kbd">O</kbd></button>
+                <button type="button" class="notes-tool" data-wb-tool="diamond" title="菱形/决策 (D)"><span>菱形</span><kbd class="wb-kbd">D</kbd></button>
+                <button type="button" class="notes-tool" data-wb-tool="arrow" title="箭头流程图 (A)"><span>箭头</span><kbd class="wb-kbd">A</kbd></button>
+                <button type="button" class="notes-tool" data-wb-tool="line" title="直线 (L)"><span>直线</span><kbd class="wb-kbd">L</kbd></button>
+                <button type="button" class="notes-tool" data-wb-tool="text" title="文字/[[双向链接]] (T，或任意位置双击)"><span>文字</span><kbd class="wb-kbd">T</kbd></button>
+                <button type="button" class="notes-tool" data-wb-tool="image" title="插入图片 (或 Ctrl+V 粘贴)"><span>图片</span></button>
+                <button type="button" class="notes-tool" data-wb-tool="eraser" title="橡皮擦除 (E)"><span>橡皮</span><kbd class="wb-kbd">E</kbd></button>
+              </div>
+              <input id="wb-image-file" type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden>
+              <div class="wb-style-group wb-capsule">
+                <input id="wb-color" type="color" value="#1e293b" title="颜色">
+                <label class="wb-fill-toggle"><input id="wb-fill" type="checkbox"> 填充</label>
+                <select id="wb-width" class="quiet" title="线宽">
+                  <option value="2">细 2px</option>
+                  <option value="4" selected>中 4px</option>
+                  <option value="8">粗 8px</option>
+                </select>
+              </div>
+              <div class="wb-actions wb-capsule">
+                <button type="button" class="quiet" id="wb-undo" title="撤销">撤销</button>
+                <button type="button" class="quiet" id="wb-redo" title="重做">重做</button>
+                <button type="button" class="quiet" id="wb-delete" title="删除选中">删除</button>
+                <button type="button" class="quiet" id="wb-zoom-reset" title="重置视图">100%</button>
+                <button type="button" class="quiet danger" id="wb-clear" title="清空画板">清空</button>
+              </div>
+            </div>
+            <div class="wb-stage" id="wb-stage">
+              <canvas id="wb-canvas"></canvas>
+              <textarea id="wb-text-editor" class="wb-text-editor" hidden placeholder="输入文字，支持 [[笔记名]] 双向链接…"></textarea>
+            </div>
+            <div class="wb-foot">
+              <span class="wb-hint" id="wb-hint">任意位置双击输入文字 · 支持 [[笔记名]] 双向链接 · 滚轮缩放 · 右键/抓手平移 · Ctrl+V 粘贴图片</span>
+              <div id="wb-links-bar" class="wb-links-bar"></div>
+            </div>
+          </div>
+          <div id="notes-draw" class="notes-draw" hidden>
+            <div class="notes-draw-toolbar">
+              <div class="notes-draw-tools" role="group" aria-label="绘图工具" data-ui-aria-label="绘图工具">
+                <button class="notes-tool active" data-tool="move" type="button" title="移动或选择对象" data-ui-title="移动或选择对象">移动</button>
+                <div class="notes-toolgroup" data-group="point">
+                  <button class="notes-tool group-main" data-tool="point" type="button" title="点工具" data-ui-title="点工具"><span class="notes-tool-label">点</span></button>
+                  <button class="notes-tool-caret-btn" type="button" title="更多点工具" aria-haspopup="true" aria-expanded="false">▾</button>
+                  <div class="notes-tool-menu" role="menu" hidden>
+                    <button class="notes-tool-menu-item" data-tool="point" type="button" role="menuitem">点</button>
+                    <button class="notes-tool-menu-item" data-tool="midpoint" type="button" role="menuitem">中点</button>
+                    <button class="notes-tool-menu-item" data-tool="intersect" type="button" role="menuitem">交点</button>
+                    <button class="notes-tool-menu-item" data-tool="vertex" type="button" role="menuitem">顶点</button>
+                    <button class="notes-tool-menu-item" data-tool="focus" type="button" role="menuitem">焦点</button>
+                    <button class="notes-tool-menu-item" data-tool="inflection" type="button" role="menuitem">拐点</button>
+                  </div>
+                </div>
+                <div class="notes-toolgroup" data-group="line">
+                  <button class="notes-tool group-main" data-tool="line" type="button" title="线工具" data-ui-title="线工具"><span class="notes-tool-label"><span data-ui-copy="直线">直线</span></span></button>
+                  <button class="notes-tool-caret-btn" type="button" title="更多线工具" aria-haspopup="true" aria-expanded="false">▾</button>
+                  <div class="notes-tool-menu" role="menu" hidden>
+                    <button class="notes-tool-menu-item" data-tool="line" type="button" role="menuitem"><span data-ui-copy="直线">直线</span></button>
+                    <button class="notes-tool-menu-item" data-tool="segment" type="button" role="menuitem">线段</button>
+                    <button class="notes-tool-menu-item" data-tool="parallel" type="button" role="menuitem">平行线</button>
+                    <button class="notes-tool-menu-item" data-tool="perpendicular" type="button" role="menuitem">垂线</button>
+                    <button class="notes-tool-menu-item" data-tool="tangent" type="button" role="menuitem">切线</button>
+                    <button class="notes-tool-menu-item" data-tool="directrix" type="button" role="menuitem">准线</button>
+                    <button class="notes-tool-menu-item" data-tool="arrow" type="button" role="menuitem"><span data-ui-copy="箭头">箭头</span></button>
+                  </div>
+                </div>
+                <button class="notes-tool" data-tool="circle" type="button" title="先点圆心，再点圆上一点" data-ui-title="先点圆心，再点圆上一点">圆</button>
+                <button class="notes-tool" data-tool="polygon" type="button" title="依次点顶点，双击或回车闭合" data-ui-title="依次点顶点，双击或回车闭合">多边形</button>
+                <div class="notes-toolgroup" data-group="shape">
+                  <button class="notes-tool group-main" data-tool="rect" type="button" title="图形工具" data-ui-title="图形工具"><span class="notes-tool-label"><span data-ui-copy="矩形">矩形</span></span></button>
+                  <button class="notes-tool-caret-btn" type="button" title="更多图形" aria-haspopup="true" aria-expanded="false">▾</button>
+                  <div class="notes-tool-menu" role="menu" hidden>
+                    <button class="notes-tool-menu-item" data-tool="rect" type="button" role="menuitem"><span data-ui-copy="矩形">矩形</span></button>
+                    <button class="notes-tool-menu-item" data-tool="ellipse" type="button" role="menuitem"><span data-ui-copy="椭圆">椭圆</span></button>
+                    <button class="notes-tool-menu-item" data-tool="triangle" type="button" role="menuitem">三角形</button>
+                  </div>
+                </div>
+                <div class="notes-toolgroup" data-group="pen">
+                  <button class="notes-tool group-main" data-tool="pen" type="button" title="笔工具" data-ui-title="笔工具"><span class="notes-tool-label">钢笔</span></button>
+                  <button class="notes-tool-caret-btn" type="button" title="更多笔" aria-haspopup="true" aria-expanded="false">▾</button>
+                  <div class="notes-tool-menu" role="menu" hidden>
+                    <button class="notes-tool-menu-item" data-tool="pen" type="button" role="menuitem">钢笔</button>
+                    <button class="notes-tool-menu-item" data-tool="highlighter" type="button" role="menuitem">荧光笔</button>
+                    <button class="notes-tool-menu-item" data-tool="pencil" type="button" role="menuitem">铅笔</button>
+                  </div>
+                </div>
+                <button class="notes-tool" data-tool="eraser" type="button" title="整笔擦除" data-ui-title="整笔擦除"><span data-ui-copy="橡皮">橡皮</span></button>
+                <button class="notes-tool" data-tool="lasso" type="button" title="圈选、移动或改色" data-ui-title="圈选、移动或改色"><span data-ui-copy="套索">套索</span></button>
+              </div>
+              <div class="notes-draw-func">
+                <span id="draw-func-prefix" aria-hidden="true">方程</span>
+                <input id="draw-function" type="text" placeholder="如 x^2+y^2=25 或 \frac{x^2}{4}+\frac{y^2}{9}=1" aria-label="方程（支持 LaTeX）" data-ui-aria-label="方程（支持 LaTeX）">
+                <button id="draw-function-add" class="quiet" type="button">绘制</button>
+              </div>
+              <div class="notes-draw-actions">
+                <div class="ink-palette" id="draw-palette" role="group" aria-label="颜色" data-ui-aria-label="颜色">
+                  <button type="button" class="ink-swatch" data-color="#22303c" style="--sw:#22303c" title="#22303c"></button>
+                  <button type="button" class="ink-swatch" data-color="#e2231a" style="--sw:#e2231a" title="#e2231a"></button>
+                  <button type="button" class="ink-swatch" data-color="#ef8f2f" style="--sw:#ef8f2f" title="#ef8f2f"></button>
+                  <button type="button" class="ink-swatch" data-color="#e8c11c" style="--sw:#e8c11c" title="#e8c11c"></button>
+                  <button type="button" class="ink-swatch" data-color="#2e9e5b" style="--sw:#2e9e5b" title="#2e9e5b"></button>
+                  <button type="button" class="ink-swatch" data-color="#1f6feb" style="--sw:#1f6feb" title="#1f6feb"></button>
+                  <button type="button" class="ink-swatch" data-color="#8a58a6" style="--sw:#8a58a6" title="#8a58a6"></button>
+                  <button type="button" class="ink-swatch" data-color="#ffffff" style="--sw:#ffffff" title="#ffffff"></button>
+                  <input id="draw-color" type="color" value="#22303c" title="自定义颜色" aria-label="自定义颜色" data-ui-title="自定义颜色" data-ui-aria-label="自定义颜色">
+                </div>
+                <label class="ink-width"><span id="draw-width-label" data-i18n="ink.width">粗细</span><input id="draw-width" type="range" min="1" max="24" step="1" value="3"></label>
+                <button id="draw-ink-clear" class="quiet" type="button" data-i18n="ink.clear">清空墨迹</button>
+                <button id="draw-undo" class="quiet" type="button" title="撤销" data-ui-title="撤销"><span data-ui-copy="撤销">撤销</span></button>
+                <button id="draw-redo" class="quiet" type="button" title="重做" data-ui-title="重做"><span data-ui-copy="重做">重做</span></button>
+                <button id="draw-delete" class="quiet" type="button" title="删除选中对象" data-ui-title="删除选中对象"><span data-ui-copy="删除选中">删除选中</span></button>
+                <button id="draw-reset-view" class="quiet" type="button" title="重置缩放与平移" data-ui-title="重置缩放与平移">重置视图</button>
+                <button id="draw-clear" class="quiet danger" type="button"><span data-ui-copy="清空">清空</span></button>
+                <button id="draw-insert" type="button">插入笔记</button>
+              </div>
+            </div>
+            <div class="notes-draw-stage" id="notes-draw-stage">
+              <canvas id="notes-draw-canvas"></canvas>
+            </div>
+            <div class="notes-draw-hint" id="notes-draw-hint">滚轮缩放 · 拖拽空白平移 · 「移动」工具拖动点或点击选中</div>
+          </div>
+        </div>
+        <div class="notes-editor-foot">
+          <span id="notes-status" class="notes-status">未选择笔记</span>
+          <span id="notes-saved-at" class="notes-meta"></span>
+        </div>
+      </section>
+
+      <aside class="notes-context panel" id="notes-context">
+        <button id="notes-context-close" class="notes-context-close" type="button" aria-label="关闭 AI 面板" data-ui-aria-label="关闭 AI 面板">×</button>
+        <div class="notes-context-tabs" role="tablist" aria-label="右侧面板切换">
+          <button type="button" class="notes-ctx-tab active" data-ctx-tab="graph" role="tab" aria-selected="true">
+            <img src="/static/assets/icons/notes/bi-link.png" alt="" class="notes-ctx-tab-icon">
+            <span>关联图谱</span>
+          </button>
+          <button type="button" class="notes-ctx-tab" data-ctx-tab="ai" role="tab" aria-selected="false">
+            <span>✨ AI 助手</span>
+          </button>
+        </div>
+        <div class="notes-ctx-pane" data-ctx-pane="graph">
+          <section class="notes-block">
+            <h3><span data-ui-copy="本页提及">本页提及</span> <span id="link-count" class="notes-count">0</span></h3>
+            <ul id="note-links" class="notes-link-list"></ul>
+          </section>
+          <section class="notes-block">
+            <h3><span data-ui-copy="反向引用（Backlinks）">反向引用（Backlinks）</span> <span id="backlink-count" class="notes-count">0</span></h3>
+            <ul id="note-backlinks" class="notes-link-list"></ul>
+          </section>
+        </div>
+        <div class="notes-ctx-pane" data-ctx-pane="ai" hidden>
+          <div class="notes-ai-bar">
+            <button data-ai="summary" type="button"><span data-ui-copy="AI 摘要">AI 摘要</span></button>
+            <button data-ai="tags" type="button"><span data-ui-copy="AI 标签">AI 标签</span></button>
+            <button data-ai="related" type="button"><span data-ui-copy="AI 相关">AI 相关</span></button>
+            <button data-ai="organize" type="button"><span data-ui-copy="AI 整理">AI 整理</span></button>
+          </div>
+          <section class="notes-block" id="block-organize" hidden>
+            <h3><span data-ui-copy="AI 整理">AI 整理</span></h3>
+            <input id="organize-instruction" type="text" placeholder="可选：整理要求，如「按主题分节、列表化」">
+            <button id="organize-run" type="button">生成整理稿</button>
+            <article id="organize-preview" class="notes-organize-preview markdown" hidden></article>
+            <div class="notes-organize-actions" id="organize-actions" hidden>
+              <button id="organize-replace" type="button">替换正文</button>
+              <button id="organize-append" class="quiet" type="button">追加到末尾</button>
+              <button id="organize-discard" class="quiet" type="button">放弃</button>
+            </div>
+          </section>
+          <section class="notes-block" id="block-summary" hidden>
+            <h3><span data-ui-copy="摘要">摘要</span> <button class="quiet notes-refresh" data-ai="summary" data-refresh="1" type="button" title="重新生成" data-ui-title="重新生成">↻</button></h3>
+            <p id="note-summary" class="notes-summary"></p>
+          </section>
+          <section class="notes-block" id="block-tags" hidden>
+            <h3><span data-ui-copy="标签">标签</span></h3>
+            <div id="note-tags" class="notes-tag-list"></div>
+          </section>
+          <section class="notes-block" id="block-expand">
+            <h3><span data-ui-copy="AI 扩写 / 续写">AI 扩写 / 续写</span></h3>
+            <input id="expand-instruction" type="text" placeholder="可选：给 AI 一个指令，如「补充示例」">
+            <button id="expand-run" type="button">生成并插入</button>
+          </section>
+          <section class="notes-block" id="block-related" hidden>
+            <h3><span data-ui-copy="AI 相关笔记">AI 相关笔记</span></h3>
+            <ul id="note-related" class="notes-link-list"></ul>
+          </section>
+        </div>
+      </aside>
+    </div>
+  </main>
+
+  <div id="notes-progress" class="notes-progress" hidden>
+    <div class="notes-progress-info"><span id="notes-progress-label"><span data-ui-copy="正在处理…">正在处理…</span></span><span id="notes-progress-pct"></span></div>
+    <div class="notes-progress-track"><span id="notes-progress-fill"></span></div>
+  </div>
+
+  <dialog id="notes-ask-dialog" class="api-dialog notes-ask-dialog">
+    <div class="notes-ask-wrap">
+      <div class="api-dialog-title">
+        <div><p class="eyebrow">ASK YOUR NOTES</p><h2><span data-ui-copy="与笔记对话">与笔记对话</span></h2></div>
+        <button class="quiet api-close" id="notes-ask-close" type="button" aria-label="关闭" data-ui-aria-label="关闭">×</button>
+      </div>
+      <div id="notes-ask-messages" class="notes-ask-messages"></div>
+      <form id="notes-ask-form" class="notes-ask-form">
+        <input id="notes-ask-input" type="text" placeholder="问点什么，比如「我之前记过哪些复习方法？」" autocomplete="off">
+        <button type="submit">发送</button>
+      </form>
+    </div>
+  </dialog>
+
+  <div id="note-zoom" class="note-zoom" hidden>
+    <canvas id="note-zoom-canvas"></canvas>
+    <div class="note-zoom-actions">
+      <button id="note-zoom-newline" type="button"><span data-ui-copy="换行">换行</span></button>
+      <button id="note-zoom-reset" type="button"><span data-ui-copy="复位">复位</span></button>
+      <button id="note-zoom-close" class="quiet" type="button"><span data-ui-copy="关闭">关闭</span></button>
+    </div>
+  </div>
+
+  <div id="note-rec-panel" class="note-rec-panel" hidden>
+    <div class="note-rec-head">
+      <strong><span data-ui-copy="录音 · 同声传译">录音 · 同声传译</span></strong>
+      <button id="note-rec-close" class="quiet" type="button" aria-label="关闭" data-ui-aria-label="关闭">×</button>
+    </div>
+    <div class="note-rec-row">
+      <button id="note-rec-toggle" type="button"><span data-ui-copy="开始录音">开始录音</span></button>
+      <span id="note-rec-time" class="note-rec-time">00:00:00</span>
+      <label class="note-rec-sel"><span data-ui-copy="识别">识别</span>
+        <select id="note-rec-lang">
+          <option value="zh-CN" data-ui-copy="中文">中文</option>
+          <option value="en-US">English</option>
+        </select>
+      </label>
+      <label class="note-rec-sel"><span data-ui-copy="译为">译为</span>
+        <select id="note-rec-target">
+          <option value="en" data-ui-copy="英文">英文</option>
+          <option value="zh" data-ui-copy="中文">中文</option>
+        </select>
+      </label>
+      <label class="note-rec-sel"><span data-ui-copy="学科">学科</span>
+        <select id="note-rec-subject">
+          <option value="general" data-ui-copy="普通">普通</option>
+          <option value="math" data-ui-copy="数学">数学</option>
+          <option value="physics" data-ui-copy="物理">物理</option>
+          <option value="chemistry" data-ui-copy="化学">化学</option>
+          <option value="biology" data-ui-copy="生物">生物</option>
+        </select>
+      </label>
+      <label class="note-rec-sel"><span data-ui-copy="引擎">引擎</span>
+        <select id="note-rec-engine">
+          <option value="" data-ui-copy="自动(快速优先)">自动(快速优先)</option>
+          <option value="fast" data-ui-copy="快速(有道)">快速(有道)</option>
+          <option value="llm" data-ui-copy="大模型">大模型</option>
+          <option value="custom" data-ui-copy="自定义 API">自定义 API</option>
+        </select>
+      </label>
+      <span id="note-rec-custom" class="note-rec-sel" hidden>
+        <select id="note-rec-provider">
+          <option value="youdao" data-ui-copy="有道">有道</option>
+          <option value="baidu" data-ui-copy="百度">百度</option>
+        </select>
+        <input id="note-rec-appid" type="text" placeholder="AppID" autocomplete="off">
+        <input id="note-rec-appkey" type="text" placeholder="密钥/Secret" autocomplete="off" data-ui-placeholder="密钥/Secret">
+      </span>
+      <label class="note-rec-sel"><span data-ui-copy="模型">模型</span>
+        <select id="note-rec-model">
+          <option value="" data-ui-copy="默认(跟随 API 设置)">默认(跟随 API 设置)</option>
+          <option value="gpt-4o-mini">gpt-4o-mini</option>
+          <option value="deepseek-chat">deepseek-chat</option>
+          <option value="glm-4-flash">glm-4-flash</option>
+          <option value="qwen-turbo">qwen-turbo</option>
+        </select>
+      </label>
+    </div>
+    <div class="note-rec-cols">
+      <div class="note-rec-col">
+        <div class="note-rec-label"><span data-ui-copy="原文">原文</span></div>
+        <div id="note-rec-src" class="note-rec-text"></div>
+      </div>
+      <div class="note-rec-col">
+        <div class="note-rec-label"><span data-ui-copy="译文">译文</span></div>
+        <div id="note-rec-dst" class="note-rec-text"></div>
+      </div>
+    </div>
+    <div class="note-rec-actions">
+      <audio id="note-rec-audio" controls hidden></audio>
+      <button id="note-rec-insert" class="quiet" type="button"><span data-ui-copy="转写插入笔记">转写插入笔记</span></button>
+      <button id="note-rec-organize" type="button"><span data-ui-copy="整理成笔记">整理成笔记</span></button>
+      <button id="note-rec-mark" class="quiet" type="button" title="录音中打点，之后可回跳到该时刻" data-ui-title="录音中打点，之后可回跳到该时刻"><span data-ui-copy="打点">打点</span></button>
+      <button id="note-rec-copy-src" class="quiet" type="button"><span data-ui-copy="复制原文">复制原文</span></button>
+      <button id="note-rec-copy-dst" class="quiet" type="button"><span data-ui-copy="复制译文">复制译文</span></button>
+      <button id="note-rec-clear" class="quiet danger" type="button"><span data-ui-copy="清空转写">清空转写</span></button>
+      <button id="note-rec-export" class="quiet" type="button"><span data-ui-copy="导出转写">导出转写</span></button>
+      <button id="note-rec-download" class="quiet" type="button"><span data-ui-copy="下载录音">下载录音</span></button>
+      <label class="note-rec-sel"><input id="note-rec-autosave" type="checkbox"> <span data-ui-copy="停止后自动插入">停止后自动插入</span></label>
+    </div>
+    <div id="note-rec-marks" class="note-rec-marks"></div>
+    <div id="note-rec-status" class="note-rec-status"></div>
+  </div>
+
+  <dialog id="note-new-modal" class="api-dialog note-new-modal">
+    <div class="note-new-wrap">
+      <div class="api-dialog-title">
+        <div><p class="eyebrow">CREATE SMART NOTE</p><h2>新建智慧笔记 · 选择模式</h2></div>
+        <button class="quiet api-close" id="note-new-modal-close" type="button" aria-label="关闭">×</button>
+      </div>
+      <div class="note-new-meta-row">
+        <label class="note-new-field">
+          <span>笔记标题（可选）</span>
+          <input id="note-new-title-input" type="text" placeholder="留空则使用默认标题…">
+        </label>
+        <label class="note-new-field">
+          <span>所属笔记本 / 分区</span>
+          <select id="note-new-category-select">
+            <option value="">未分类</option>
+          </select>
+        </label>
+      </div>
+      <div class="note-new-templates-wrap" id="note-new-templates-wrap">
+        <span class="note-new-templates-label">模式 A 模板</span>
+        <div class="note-new-templates" id="note-new-templates" role="group" aria-label="新建笔记模板">
+          <button type="button" class="note-tpl-pill active" data-tpl="blank">空白</button>
+          <button type="button" class="note-tpl-pill" data-tpl="cornell">康奈尔笔记</button>
+          <button type="button" class="note-tpl-pill" data-tpl="class">课堂笔记</button>
+          <button type="button" class="note-tpl-pill" data-tpl="reading">读书笔记</button>
+          <button type="button" class="note-tpl-pill" data-tpl="meeting">会议纪要</button>
+          <button type="button" class="note-tpl-pill" data-tpl="project">项目计划</button>
+          <button type="button" class="note-tpl-pill" data-tpl="weekly">周计划</button>
+          <button type="button" class="note-tpl-pill" data-tpl="journal">日记</button>
+          <button type="button" class="note-tpl-pill" data-tpl="lab">实验报告</button>
+          <button type="button" class="note-tpl-pill" data-tpl="todo">待办清单</button>
+        </div>
+        <select id="note-template" hidden aria-hidden="true">
+          <option value="blank" selected>空白</option>
+          <option value="cornell">康奈尔笔记</option>
+          <option value="class">课堂笔记</option>
+          <option value="reading">读书笔记</option>
+          <option value="meeting">会议纪要</option>
+          <option value="project">项目计划</option>
+          <option value="weekly">周计划</option>
+          <option value="journal">日记</option>
+          <option value="lab">实验报告</option>
+          <option value="todo">待办清单</option>
+        </select>
+      </div>
+      <div class="note-mode-grid">
+        <button type="button" class="note-mode-card" id="note-create-hybrid" data-mode="hybrid">
+          <div class="note-mode-icon"><img src="/static/assets/icons/notes/mode-hybrid.png" alt="" class="note-mode-img"></div>
+          <div class="note-mode-body">
+            <h3>模式 A · 文档混排模式</h3>
+            <p>保留 Markdown 编辑、LaTeX 公式、<strong>手写批注</strong>、<strong>函数绘图</strong>及<strong>手写/批注识别</strong>；支持 <code>[[</code> 自动补全与自由悬浮对象层（图片/图形拖拽、八向缩放与层级）。</p>
+          </div>
+          <span class="note-mode-cta">以此模式创建 →</span>
+        </button>
+        <button type="button" class="note-mode-card" id="note-create-whiteboard" data-mode="whiteboard">
+          <div class="note-mode-icon"><img src="/static/assets/icons/notes/mode-whiteboard.png" alt="" class="note-mode-img"></div>
+          <div class="note-mode-body">
+            <h3>模式 B · 无限画布白板模式</h3>
+            <p>无限缩放与平移白板，任意位置双击输入文字、自由画笔涂鸦、插入图片与流程图箭头；画布中的 <code>[[笔记名]]</code> 自动参与全局双向链接索引。</p>
+          </div>
+          <span class="note-mode-cta">以此模式创建 →</span>
+        </button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="api-settings-dialog" class="api-dialog">
+    <form id="api-settings-form" method="dialog">
+      <div class="api-dialog-title">
+        <div><p class="eyebrow">AI CONNECTION</p><h2><span data-ui-copy="AI API 设置">AI API 设置</span></h2></div>
+        <button class="quiet api-close" id="api-settings-close" type="button" aria-label="关闭" data-ui-aria-label="关闭">×</button>
+      </div>
+      <p class="api-hint" data-ui-copy="支持任意 OpenAI 兼容接口（如 OpenAI、DeepSeek、智谱、Ollama 等）。API Key 经本机加密后保存。">支持任意 OpenAI 兼容接口（如 OpenAI、DeepSeek、智谱、Ollama 等）。API Key 经本机加密后保存。</p>
+      <label class="api-field"><span data-ui-copy="API 地址">API 地址</span><input id="api-base-url" type="url" required placeholder="https://api.openai.com/v1"></label>
+      <label class="api-field"><span data-ui-copy="API Key">API Key</span><input id="api-key" type="password" autocomplete="new-password" placeholder="sk-..."><small id="api-key-hint" data-ui-copy="留空表示继续使用已保存的密钥">留空表示继续使用已保存的密钥</small></label>
+      <label class="api-field"><span data-ui-copy="模型 ID">模型 ID</span><input id="api-model-id" type="text" required placeholder="gpt-4o-mini"></label>
+      <label class="api-field"><span data-ui-copy="视觉模型 ID（手写识别，可选）">视觉模型 ID（手写识别，可选）</span><input id="api-vision-model-id" type="text" placeholder="留空则使用上面的模型，如 gpt-4o / qwen-vl-max" data-ui-placeholder="留空则使用上面的模型，如 gpt-4o / qwen-vl-max"></label>
+      <details class="api-advanced">
+        <summary data-ui-copy="高级连接设置">高级连接设置</summary>
+        <div class="api-advanced-grid">
+          <label class="api-field"><span data-ui-copy="鉴权方式">鉴权方式</span><select id="api-auth-type"><option value="bearer">Bearer Token</option><option value="x-api-key">x-api-key</option><option value="none" data-ui-copy="不鉴权">不鉴权</option></select></label>
+          <label class="api-field"><span data-ui-copy="超时（秒）">超时（秒）</span><input id="api-timeout" type="number" min="1" max="300" step="1" value="90" required></label>
+          <label class="api-field"><span data-ui-copy="对话接口路径">对话接口路径</span><input id="api-chat-path" type="text" value="/chat/completions" required></label>
+          <label class="api-field"><span data-ui-copy="模型列表路径">模型列表路径</span><input id="api-models-path" type="text" value="/models" required></label>
+          <label class="api-clear-key"><input id="api-clear-key" type="checkbox"><span data-ui-copy="清除已保存的 API Key">清除已保存的 API Key</span></label>
+        </div>
+      </details>
+      <div id="api-settings-result" class="api-result" aria-live="polite"></div>
+      <div class="api-dialog-actions">
+        <button class="quiet" id="api-settings-cancel" type="button"><span data-ui-copy="取消">取消</span></button>
+        <button class="quiet" id="api-settings-test" type="button"><span data-ui-copy="仅测试连接">仅测试连接</span></button>
+        <button id="api-settings-save" type="submit"><span data-ui-copy="保存并测试">保存并测试</span></button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toast"></div>
+  <script src="/static/ui-localization.js?v=__ASSET_VERSION__"></script>
+  <script src="/app-version-guard.js?v=__ASSET_VERSION__"></script>
+  <script src="/static/standalone-shell.js?v=__ASSET_VERSION__"></script>
+  <script src="/static/assets/katex/katex.min.js"></script>
+  <script src="/static/notes-hybrid-layer.js?v=__ASSET_VERSION__"></script>
+  <script src="/static/notes-whiteboard.js?v=__ASSET_VERSION__"></script>
+  <script src="/static/notes.js?v=__ASSET_VERSION__"></script>
+  <script src="/static/notes-notability.js?v=__ASSET_VERSION__"></script>
+</body>
+</html>

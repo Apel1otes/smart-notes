@@ -1,0 +1,21 @@
+# Local data, secrets, and runtime artifacts
+.env
+data/
+work/
+*.db
+*.db-shm
+*.db-wal
+*.log
+
+# Python caches and virtual environments
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
