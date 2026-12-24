@@ -54,6 +54,39 @@ def test_standalone_pages_health_and_version(settings, provider):
         assert guard.status_code == 200
         assert "smart-notes-lang" in guard.text
 
+        # Phase 1A: independent theme.css, 5 valid non-empty icons, Cmd+K palette & 4 STEM templates
+        theme = client.get("/static/theme.css")
+        assert theme.status_code == 200
+        assert "--wb-dot-color" in theme.text
+
+        for icon_name in (
+            "mode-hybrid.png",
+            "mode-whiteboard.png",
+            "notebook.png",
+            "bi-link.png",
+            "empty-notes.png",
+        ):
+            icon_resp = client.get(f"/static/assets/icons/notes/{icon_name}")
+            assert icon_resp.status_code == 200, icon_name
+            assert len(icon_resp.content) > 100, f"{icon_name} should not be empty"
+            assert icon_resp.content[:8] == b"\x89PNG\r\n\x1a\n", f"{icon_name} must be a valid PNG"
+
+        root_html = client.get("/").text
+        assert 'id="cmd-palette-dialog"' in root_html
+        for tpl in ("concept", "paper", "experiment", "error_review"):
+            assert f'data-tpl="{tpl}"' in root_html
+
+
+def test_image_upload_returns_both_url_and_image_url(settings, provider):
+    app = create_app(settings, provider)
+    with TestClient(app) as client:
+        note = client.post("/api/notes", json={"title": "图片测试", "content": ""}).json()
+        res = client.post(f"/api/notes/{note['id']}/images", json={"image": ONE_PIXEL_PNG})
+        assert res.status_code == 201
+        data = res.json()
+        assert data["url"] == data["image_url"]
+        assert data["url"].startswith(f"/api/notes/{note['id']}/images/")
+
 
 def test_plugin_manifest_endpoint_and_file(settings, provider):
     app = create_app(settings, provider)
@@ -485,3 +518,43 @@ def test_legacy_notes_migration_to_v20(tmp_path):
     assert sec["name"] == "化学复习"
     assert sec["parent_id"] is not None
     conn.close()
+
+
+def test_phase2_whiteboard_frames_and_edges_indexed(settings, provider):
+    app = create_app(settings, provider)
+    with TestClient(app) as client:
+        target = client.post("/api/notes", json={"title": "线性代数", "content": "特征值分解"}).json()
+        wb = client.post(
+            "/api/notes",
+            json={
+                "title": "拓扑白板",
+                "editorMode": "whiteboard",
+                "whiteboardData": {
+                    "nodes": [
+                        {
+                            "id": "c1",
+                            "kind": "card",
+                            "cardId": str(target["id"]),
+                            "x": 10,
+                            "y": 10,
+                            "width": 240,
+                            "height": 120,
+                        }
+                    ],
+                    "frames": [
+                        {"id": "f1", "title": "特征值推导分组", "x": 0, "y": 0, "width": 500, "height": 300}
+                    ],
+                    "edges": [
+                        {
+                            "id": "e1",
+                            "sourceNodeId": "c1",
+                            "targetNodeId": "c2",
+                            "type": "derives",
+                            "label": "谱分解定理",
+                        }
+                    ],
+                },
+            },
+        ).json()
+        assert "特征值推导分组" in wb["plainTextIndex"]
+        assert "谱分解定理" in wb["plainTextIndex"]

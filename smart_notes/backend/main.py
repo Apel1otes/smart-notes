@@ -8,12 +8,13 @@ from fastapi.responses import HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from .agent_client import AIProvider, OpenAICompatibleProvider
+from .ai_copilot import AICopilotService
 from .ai_settings import AISettingsStore
 from .build_info import API_SCHEMA_VERSION, APP_BUILD, APP_ID, SOURCE_REVISION
 from .config import PACKAGE_ROOT, Settings, get_settings
 from .database import Database
 from .note_tools import NoteService
-from .routes import ai_settings, notes
+from .routes import ai_copilot, ai_settings, notes
 from .web_security import trusted_write
 
 
@@ -69,6 +70,7 @@ def create_app(
     ai_settings_store = AISettingsStore(settings.database_path.parent / "ai-settings.json", settings)
     ai_provider = provider or OpenAICompatibleProvider(settings, ai_settings_store)
     note_service = NoteService(database, settings.timezone, ai_provider, ai_settings_store)
+    copilot_service = AICopilotService(ai_provider, mock_ai=settings.mock_ai)
 
     app = FastAPI(title="智慧笔记 · Smart Notes", version=APP_BUILD)
 
@@ -84,9 +86,11 @@ def create_app(
     app.state.ai_settings = ai_settings_store
     app.state.provider = ai_provider
     app.state.notes = note_service
+    app.state.copilot = copilot_service
 
     app.include_router(notes.router)
     app.include_router(ai_settings.router)
+    app.include_router(ai_copilot.router)
 
     frontend = PACKAGE_ROOT / "frontend"
     frontend.mkdir(parents=True, exist_ok=True)

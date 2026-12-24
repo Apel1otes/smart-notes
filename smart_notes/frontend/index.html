@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>智慧笔记 · Smart Notes</title>
+  <link rel="stylesheet" href="/static/theme.css?v=__ASSET_VERSION__">
   <link rel="stylesheet" href="/static/style.css?v=__ASSET_VERSION__">
   <link rel="stylesheet" href="/static/notes-notability.css?v=__ASSET_VERSION__">
   <link rel="stylesheet" href="/static/assets/katex/katex.min.css">
@@ -14,9 +15,11 @@
     <header>
       <div class="page-brand">
         <img class="brand-mark" src="/static/assets/icons/notes/notebook.png" alt="Smart Notes" draggable="false">
-        <div><p class="eyebrow">SMART NOTES</p><h1 id="notes-heading">智慧笔记</h1></div>
+        <div><p class="eyebrow">SMART NOTES · STEM WORKBENCH</p><h1 id="notes-heading">智慧笔记</h1></div>
       </div>
       <div class="header-side">
+        <span id="storage-sync-pill" class="sync-pill local" title="Local-First IndexedDB 本地优先存储">IndexedDB</span>
+        <button id="cmd-palette-open" class="quiet" type="button" title="全局命令面板 (Ctrl+K)" data-ui-title="全局命令面板 (Ctrl+K)"><span data-ui-copy="命令">命令</span> <kbd class="cmd-palette-kbd">Ctrl+K</kbd></button>
         <button id="ai-health-badge" class="status" type="button" title="AI API 设置" data-ui-title="AI API 设置">AI</button>
         <button class="quiet" id="notes-ask-open" type="button"><span data-ui-copy="与笔记对话">与笔记对话</span></button>
         <button class="api-settings-open" id="api-settings-open" type="button"><span data-ui-copy="AI API 设置">AI API 设置</span></button>
@@ -46,12 +49,18 @@
             <button id="nb-sidebar-more-btn" class="quiet" type="button" aria-haspopup="true" aria-expanded="false" title="导入与备份" data-ui-title="导入与备份">⋯</button>
             <div id="nb-sidebar-more-menu" class="nb-more-menu nb-sidebar-more-menu" role="menu" hidden>
               <button id="note-import" class="quiet" type="button" title="导入 Word / PDF" data-ui-title="导入 Word / PDF">导入 Word / PDF</button>
-              <button id="notes-export-all" class="quiet" type="button" title="导出全部笔记为 JSON 备份" data-ui-title="导出全部笔记为 JSON 备份"><span data-ui-copy="导出全部">导出全部</span></button>
-              <button id="notes-import-backup" class="quiet" type="button" title="从 JSON 备份导入笔记" data-ui-title="从 JSON 备份导入笔记"><span data-ui-copy="导入备份">导入备份</span></button>
+              <button id="notes-export-all" class="quiet" type="button" title="导出 Markdown + JSON Canvas 数据包" data-ui-title="导出 Markdown + JSON Canvas 数据包"><span data-ui-copy="导出全部">导出全部</span></button>
+              <button id="notes-import-backup" class="quiet" type="button" title="导入 JSON / JSON Canvas / Markdown" data-ui-title="导入 JSON / JSON Canvas / Markdown"><span data-ui-copy="导入备份">导入备份</span></button>
             </div>
           </div>
           <input id="note-import-file" type="file" accept=".docx,.pdf,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document" hidden>
-          <input id="notes-backup-file" type="file" accept=".json,application/json" hidden>
+          <input id="notes-backup-file" type="file" accept=".json,.canvas,.md,application/json,text/markdown" hidden>
+        </div>
+        <div id="notes-meta-filter" class="notes-meta-filter" role="group" aria-label="掌握度筛选">
+          <button type="button" class="notes-tag active" data-mastery-filter=""><span data-ui-copy="全部">全部</span></button>
+          <button type="button" class="notes-tag" data-mastery-filter="unknown"><span data-ui-copy="未掌握">未掌握</span></button>
+          <button type="button" class="notes-tag" data-mastery-filter="learning"><span data-ui-copy="学习中">学习中</span></button>
+          <button type="button" class="notes-tag" data-mastery-filter="mastered"><span data-ui-copy="已掌握">已掌握</span></button>
         </div>
         <section class="notes-filter" data-filter-section="groups">
           <button class="notes-filter-head" type="button" data-filter-toggle="groups" aria-expanded="true" aria-controls="notes-groups">
@@ -206,7 +215,26 @@
             <button type="button" class="quiet" id="hf-layer-down" title="下移一层">↓</button>
             <button type="button" class="quiet" id="hf-layer-top" title="置于顶层">置顶</button>
             <button type="button" class="quiet" id="hf-layer-bottom" title="置于底层">置底</button>
+            <span class="hf-sep" aria-hidden="true"></span>
+            <button type="button" class="quiet hf-ai-btn" data-ai-micro="latex_normalize" title="AI 公式规整 + 变量符号表">∑ 规整</button>
+            <button type="button" class="quiet hf-ai-btn" data-ai-micro="counterexample" title="AI 反例 / 边界质疑">⚠ 质疑</button>
+            <button type="button" class="quiet hf-ai-btn" data-ai-micro="feynman_quiz" title="AI 生成费曼自测卡">🧠 自测</button>
+            <button type="button" class="quiet hf-ai-btn" data-ai-micro="suggest_links" title="AI 推荐相关双链">🔗 双链</button>
             <button type="button" class="quiet danger" id="hf-obj-delete" title="删除选中对象">删除</button>
+          </div>
+          <div id="text-ai-bar" class="text-ai-bar" hidden role="toolbar" aria-label="选中文本学术 AI 微动作">
+            <button type="button" class="quiet" data-ai-micro="latex_normalize" title="将草稿转为规范 LaTeX 与变量符号表">∑ 公式规整</button>
+            <button type="button" class="quiet" data-ai-micro="counterexample" title="生成失效边界或反例，可一键转新卡">⚠ 反例质疑</button>
+            <button type="button" class="quiet" data-ai-micro="feynman_quiz" title="提炼 2~3 道概念辨析或推导挖空题">🧠 费曼自测</button>
+            <button type="button" class="quiet" data-ai-micro="suggest_links" title="推荐当前笔记本内的 [[双链]] 候选">🔗 建议双链</button>
+          </div>
+          <div id="ai-micro-preview" class="ai-micro-preview" hidden>
+            <div class="ai-micro-preview-head">
+              <strong id="ai-micro-preview-title">AI 预览</strong>
+              <button type="button" class="quiet" id="ai-micro-preview-close" aria-label="关闭预览">×</button>
+            </div>
+            <div id="ai-micro-preview-body" class="ai-micro-preview-body markdown"></div>
+            <div id="ai-micro-preview-actions" class="ai-micro-preview-actions"></div>
           </div>
           <article id="note-preview" class="notes-preview markdown" hidden></article>
           <div id="notes-whiteboard" class="notes-whiteboard" hidden>
@@ -214,6 +242,9 @@
               <div class="wb-tools wb-capsule" role="group" aria-label="白板工具">
                 <button type="button" class="notes-tool active" data-wb-tool="select" title="选择/移动 (V)"><span>选择</span><kbd class="wb-kbd">V</kbd></button>
                 <button type="button" class="notes-tool" data-wb-tool="hand" title="抓手平移 (H)"><span>平移</span><kbd class="wb-kbd">H</kbd></button>
+                <button type="button" class="notes-tool" data-wb-tool="card" title="插入已有原子卡片引用（正文跨白板同步）"><span>卡片</span></button>
+                <button type="button" class="notes-tool" data-wb-tool="frame" title="绘制 Frame 区域分组容器"><span>分组</span></button>
+                <button type="button" class="notes-tool" data-wb-tool="connect" title="有向语义连线：依次点击起点和终点卡片"><span>连线</span></button>
                 <button type="button" class="notes-tool" data-wb-tool="pen" title="自由画笔 (P)"><span>画笔</span><kbd class="wb-kbd">P</kbd></button>
                 <button type="button" class="notes-tool" data-wb-tool="rect" title="矩形 (R)"><span>矩形</span><kbd class="wb-kbd">R</kbd></button>
                 <button type="button" class="notes-tool" data-wb-tool="ellipse" title="圆形/椭圆 (O)"><span>圆形</span><kbd class="wb-kbd">O</kbd></button>
@@ -226,6 +257,12 @@
               </div>
               <input id="wb-image-file" type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden>
               <div class="wb-style-group wb-capsule">
+                <select id="wb-edge-type" class="quiet" title="有向语义边类型">
+                  <option value="derives">─→ 推导 (derives)</option>
+                  <option value="depends_on">┄→ 前置依赖 (depends_on)</option>
+                  <option value="conflicts">─→ 反例冲突 (conflicts)</option>
+                  <option value="evidences">─→ 实验验证 (evidences)</option>
+                </select>
                 <input id="wb-color" type="color" value="#1e293b" title="颜色">
                 <label class="wb-fill-toggle"><input id="wb-fill" type="checkbox"> 填充</label>
                 <select id="wb-width" class="quiet" title="线宽">
@@ -235,6 +272,7 @@
                 </select>
               </div>
               <div class="wb-actions wb-capsule">
+                <button type="button" class="quiet" id="wb-export-frame" title="按空间与拓扑顺序将选中 Frame 导出为结构化 Markdown">导出 Frame</button>
                 <button type="button" class="quiet" id="wb-undo" title="撤销">撤销</button>
                 <button type="button" class="quiet" id="wb-redo" title="重做">重做</button>
                 <button type="button" class="quiet" id="wb-delete" title="删除选中">删除</button>
@@ -354,6 +392,14 @@
           </button>
         </div>
         <div class="notes-ctx-pane" data-ctx-pane="graph">
+          <section class="notes-block radar-block">
+            <h3><span>知识依赖雷达（1~2 跳）</span></h3>
+            <div class="radar-canvas-wrap">
+              <svg id="graph-radar-svg" class="graph-radar-svg" viewBox="0 0 310 170" role="img" aria-label="有向知识依赖局部图谱"></svg>
+              <div id="graph-radar-tooltip" class="graph-radar-tooltip" hidden></div>
+            </div>
+            <div id="graph-radar-weak" class="graph-radar-weak"></div>
+          </section>
           <section class="notes-block">
             <h3><span data-ui-copy="本页提及">本页提及</span> <span id="link-count" class="notes-count">0</span></h3>
             <ul id="note-links" class="notes-link-list"></ul>
@@ -362,42 +408,66 @@
             <h3><span data-ui-copy="反向引用（Backlinks）">反向引用（Backlinks）</span> <span id="backlink-count" class="notes-count">0</span></h3>
             <ul id="note-backlinks" class="notes-link-list"></ul>
           </section>
+          <section class="notes-block">
+            <h3><span>未链接提及（Unlinked Mentions）</span></h3>
+            <ul id="note-unlinked-mentions" class="notes-link-list"></ul>
+          </section>
         </div>
         <div class="notes-ctx-pane" data-ctx-pane="ai" hidden>
-          <div class="notes-ai-bar">
-            <button data-ai="summary" type="button"><span data-ui-copy="AI 摘要">AI 摘要</span></button>
-            <button data-ai="tags" type="button"><span data-ui-copy="AI 标签">AI 标签</span></button>
-            <button data-ai="related" type="button"><span data-ui-copy="AI 相关">AI 相关</span></button>
-            <button data-ai="organize" type="button"><span data-ui-copy="AI 整理">AI 整理</span></button>
+          <div id="ai-mode-capsules" class="ai-mode-capsules" role="group" aria-label="AI 科研模式">
+            <button type="button" class="ai-mode-pill active" data-copilot-mode="verifier" aria-pressed="true">推导校验</button>
+            <button type="button" class="ai-mode-pill" data-copilot-mode="tutor" aria-pressed="false">苏格拉底导师</button>
+            <button type="button" class="ai-mode-pill" data-copilot-mode="synthesizer" aria-pressed="false">多源综合</button>
+            <button type="button" class="ai-mode-pill" data-copilot-mode="rag" aria-pressed="false">可溯源问答</button>
           </div>
-          <section class="notes-block" id="block-organize" hidden>
-            <h3><span data-ui-copy="AI 整理">AI 整理</span></h3>
-            <input id="organize-instruction" type="text" placeholder="可选：整理要求，如「按主题分节、列表化」">
-            <button id="organize-run" type="button">生成整理稿</button>
-            <article id="organize-preview" class="notes-organize-preview markdown" hidden></article>
-            <div class="notes-organize-actions" id="organize-actions" hidden>
-              <button id="organize-replace" type="button">替换正文</button>
-              <button id="organize-append" class="quiet" type="button">追加到末尾</button>
-              <button id="organize-discard" class="quiet" type="button">放弃</button>
+          <div id="ai-scope-bar" class="ai-scope-bar" role="group" aria-label="上下文引用范围">
+            <button type="button" class="ai-scope-pill active" data-copilot-scope="current_note" aria-pressed="true">当前笔记</button>
+            <button type="button" class="ai-scope-pill" data-copilot-scope="board_selection" aria-pressed="false">白板选中</button>
+            <button type="button" class="ai-scope-pill" data-copilot-scope="notebook" aria-pressed="false">所属笔记本</button>
+            <button type="button" class="ai-scope-pill" data-copilot-scope="one_hop" aria-pressed="false">1-hop 关联</button>
+          </div>
+          <div id="ai-copilot-messages" class="ai-copilot-messages" aria-live="polite"></div>
+          <form id="ai-copilot-form" class="ai-copilot-form">
+            <input id="ai-copilot-input" type="text" placeholder="输入需校验的公式/步骤，或直接回车全面审查当前笔记…" autocomplete="off">
+            <button id="ai-copilot-send" type="submit">发送</button>
+          </form>
+          <details class="ai-quick-tools">
+            <summary>文档快捷 AI 工具（摘要 / 标签 / 整理 / 扩写）</summary>
+            <div class="notes-ai-bar">
+              <button data-ai="summary" type="button"><span data-ui-copy="AI 摘要">AI 摘要</span></button>
+              <button data-ai="tags" type="button"><span data-ui-copy="AI 标签">AI 标签</span></button>
+              <button data-ai="related" type="button"><span data-ui-copy="AI 相关">AI 相关</span></button>
+              <button data-ai="organize" type="button"><span data-ui-copy="AI 整理">AI 整理</span></button>
             </div>
-          </section>
-          <section class="notes-block" id="block-summary" hidden>
-            <h3><span data-ui-copy="摘要">摘要</span> <button class="quiet notes-refresh" data-ai="summary" data-refresh="1" type="button" title="重新生成" data-ui-title="重新生成">↻</button></h3>
-            <p id="note-summary" class="notes-summary"></p>
-          </section>
-          <section class="notes-block" id="block-tags" hidden>
-            <h3><span data-ui-copy="标签">标签</span></h3>
-            <div id="note-tags" class="notes-tag-list"></div>
-          </section>
-          <section class="notes-block" id="block-expand">
-            <h3><span data-ui-copy="AI 扩写 / 续写">AI 扩写 / 续写</span></h3>
-            <input id="expand-instruction" type="text" placeholder="可选：给 AI 一个指令，如「补充示例」">
-            <button id="expand-run" type="button">生成并插入</button>
-          </section>
-          <section class="notes-block" id="block-related" hidden>
-            <h3><span data-ui-copy="AI 相关笔记">AI 相关笔记</span></h3>
-            <ul id="note-related" class="notes-link-list"></ul>
-          </section>
+            <section class="notes-block" id="block-organize" hidden>
+              <h3><span data-ui-copy="AI 整理">AI 整理</span></h3>
+              <input id="organize-instruction" type="text" placeholder="可选：整理要求，如「按主题分节、列表化」">
+              <button id="organize-run" type="button">生成整理稿</button>
+              <article id="organize-preview" class="notes-organize-preview markdown" hidden></article>
+              <div class="notes-organize-actions" id="organize-actions" hidden>
+                <button id="organize-replace" type="button">替换正文</button>
+                <button id="organize-append" class="quiet" type="button">追加到末尾</button>
+                <button id="organize-discard" class="quiet" type="button">放弃</button>
+              </div>
+            </section>
+            <section class="notes-block" id="block-summary" hidden>
+              <h3><span data-ui-copy="摘要">摘要</span> <button class="quiet notes-refresh" data-ai="summary" data-refresh="1" type="button" title="重新生成" data-ui-title="重新生成">↻</button></h3>
+              <p id="note-summary" class="notes-summary"></p>
+            </section>
+            <section class="notes-block" id="block-tags" hidden>
+              <h3><span data-ui-copy="标签">标签</span></h3>
+              <div id="note-tags" class="notes-tag-list"></div>
+            </section>
+            <section class="notes-block" id="block-expand">
+              <h3><span data-ui-copy="AI 扩写 / 续写">AI 扩写 / 续写</span></h3>
+              <input id="expand-instruction" type="text" placeholder="可选：给 AI 一个指令，如「补充示例」">
+              <button id="expand-run" type="button">生成并插入</button>
+            </section>
+            <section class="notes-block" id="block-related" hidden>
+              <h3><span data-ui-copy="AI 相关笔记">AI 相关笔记</span></h3>
+              <ul id="note-related" class="notes-link-list"></ul>
+            </section>
+          </details>
         </div>
       </aside>
     </div>
@@ -531,30 +601,21 @@
         </label>
       </div>
       <div class="note-new-templates-wrap" id="note-new-templates-wrap">
-        <span class="note-new-templates-label">模式 A 模板</span>
+        <span class="note-new-templates-label" data-ui-copy="理工科研究模板（附带元数据）">理工科研究模板（附带元数据）</span>
         <div class="note-new-templates" id="note-new-templates" role="group" aria-label="新建笔记模板">
-          <button type="button" class="note-tpl-pill active" data-tpl="blank">空白</button>
-          <button type="button" class="note-tpl-pill" data-tpl="cornell">康奈尔笔记</button>
-          <button type="button" class="note-tpl-pill" data-tpl="class">课堂笔记</button>
-          <button type="button" class="note-tpl-pill" data-tpl="reading">读书笔记</button>
-          <button type="button" class="note-tpl-pill" data-tpl="meeting">会议纪要</button>
-          <button type="button" class="note-tpl-pill" data-tpl="project">项目计划</button>
-          <button type="button" class="note-tpl-pill" data-tpl="weekly">周计划</button>
-          <button type="button" class="note-tpl-pill" data-tpl="journal">日记</button>
-          <button type="button" class="note-tpl-pill" data-tpl="lab">实验报告</button>
-          <button type="button" class="note-tpl-pill" data-tpl="todo">待办清单</button>
+          <button type="button" class="note-tpl-pill active" data-tpl="concept">📐 概念 / 定理卡</button>
+          <button type="button" class="note-tpl-pill" data-tpl="paper">📄 文献精读卡</button>
+          <button type="button" class="note-tpl-pill" data-tpl="experiment">🧪 实验 / 项目记录</button>
+          <button type="button" class="note-tpl-pill" data-tpl="error_review">🔍 错题 / 推导复盘</button>
+          <button type="button" class="note-tpl-pill" data-tpl="blank">空白笔记</button>
         </div>
+        <div id="note-tpl-meta-fields" class="note-tpl-meta-fields"></div>
         <select id="note-template" hidden aria-hidden="true">
-          <option value="blank" selected>空白</option>
-          <option value="cornell">康奈尔笔记</option>
-          <option value="class">课堂笔记</option>
-          <option value="reading">读书笔记</option>
-          <option value="meeting">会议纪要</option>
-          <option value="project">项目计划</option>
-          <option value="weekly">周计划</option>
-          <option value="journal">日记</option>
-          <option value="lab">实验报告</option>
-          <option value="todo">待办清单</option>
+          <option value="concept" selected>概念 / 定理卡</option>
+          <option value="paper">文献精读卡</option>
+          <option value="experiment">实验 / 项目记录</option>
+          <option value="error_review">错题 / 推导复盘</option>
+          <option value="blank">空白</option>
         </select>
       </div>
       <div class="note-mode-grid">
@@ -608,14 +669,35 @@
     </form>
   </dialog>
 
+  <dialog id="cmd-palette-dialog" class="cmd-palette-dialog" aria-label="全局命令面板">
+    <div class="cmd-palette-head">
+      <input id="cmd-palette-input" type="search" placeholder="搜索笔记、领域、掌握度，或输入命令…" autocomplete="off">
+      <kbd class="cmd-palette-kbd">ESC</kbd>
+    </div>
+    <div id="cmd-palette-list" class="cmd-palette-list" role="listbox"></div>
+  </dialog>
+
+  <div id="ai-undo-banner" class="ai-undo-banner" hidden role="status" aria-live="polite">
+    <span data-undo-label>已应用 AI 修改</span>
+    <button type="button" data-undo-trigger>撤回 AI 修改</button>
+    <button type="button" class="quiet" data-undo-dismiss aria-label="忽略">×</button>
+  </div>
+
   <div id="toast"></div>
   <script src="/static/ui-localization.js?v=__ASSET_VERSION__"></script>
   <script src="/app-version-guard.js?v=__ASSET_VERSION__"></script>
   <script src="/static/standalone-shell.js?v=__ASSET_VERSION__"></script>
   <script src="/static/assets/katex/katex.min.js"></script>
+  <script src="/static/storage.js?v=__ASSET_VERSION__"></script>
+  <script src="/static/stem-editor.js?v=__ASSET_VERSION__"></script>
+  <script src="/static/command-palette.js?v=__ASSET_VERSION__"></script>
+  <script src="/static/snapshot-undo.js?v=__ASSET_VERSION__"></script>
+  <script src="/static/board-topology.js?v=__ASSET_VERSION__"></script>
   <script src="/static/notes-hybrid-layer.js?v=__ASSET_VERSION__"></script>
   <script src="/static/notes-whiteboard.js?v=__ASSET_VERSION__"></script>
   <script src="/static/notes.js?v=__ASSET_VERSION__"></script>
+  <script src="/static/ai-copilot.js?v=__ASSET_VERSION__"></script>
+  <script src="/static/graph-radar.js?v=__ASSET_VERSION__"></script>
   <script src="/static/notes-notability.js?v=__ASSET_VERSION__"></script>
 </body>
 </html>

@@ -114,3 +114,47 @@ class NoteExportRequest(BaseModel):
 
 class NoteOrganizeRequest(BaseModel):
     instruction: str = Field(default="", max_length=2000)
+
+
+class AICopilotScope(BaseModel):
+    kind: Literal["current_note", "board_selection", "notebook", "one_hop"] = "current_note"
+    active_card_id: str | None = None
+    selected_card_ids: list[str] = Field(default_factory=list, max_length=50)
+    notebook_id: str | None = None
+
+
+class AICopilotCardContext(BaseModel):
+    card_id: str = ""
+    node_id: str | None = None
+    title: str = Field(default="", max_length=200)
+    content: str = Field(default="", max_length=200_000)
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class AICopilotHistoryItem(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(default="", max_length=12_000)
+
+
+class AICopilotStreamRequest(BaseModel):
+    mode: Literal["verifier", "tutor", "synthesizer", "rag"] = "rag"
+    prompt: str = Field(min_length=1, max_length=8000)
+    conversation_id: str | None = None
+    scope: AICopilotScope | None = None
+    context_cards: list[AICopilotCardContext] = Field(default_factory=list, max_length=40)
+    topology: dict[str, Any] | None = None
+    history: list[AICopilotHistoryItem] = Field(default_factory=list, max_length=20)
+
+
+class AIRagRetrieveRequest(BaseModel):
+    query: str = Field(min_length=1, max_length=4000)
+    context_cards: list[AICopilotCardContext] = Field(default_factory=list, max_length=40)
+    max_chunks: int = Field(default=8, ge=1, le=20)
+
+
+class AIMicroActionRequest(BaseModel):
+    action: Literal["latex_normalize", "counterexample", "feynman_quiz", "suggest_links"]
+    text: str = Field(min_length=1, max_length=20_000)
+    card_id: str | None = None
+    title: str = Field(default="", max_length=200)
+    candidate_titles: list[str] = Field(default_factory=list, max_length=100)

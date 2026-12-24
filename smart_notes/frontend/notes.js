@@ -139,10 +139,37 @@ let dirty = false;
 let view = 'edit';
 let activeTag = '';
 let activeGroup = '';
+let activeMastery = '';
 let activeCategoryId = null; // null=all, 0=uncategorized, >0=notebook or section id
 let categoryTree = { notebooks: [], uncategorizedCount: 0 };
 const collapsedNotebooks = new Set();
 let customGroups = loadCustomGroups();
+const localStore = window.SmartNotesStorage ? window.SmartNotesStorage.createStorage() : null;
+
+function enrichNoteMeta(note) {
+  if (!note) return note;
+  const rawContent = (note.hybridData && typeof note.hybridData.markdown === 'string')
+    ? note.hybridData.markdown
+    : (note.content || '');
+  const parsed = window.SmartNotesStem ? window.SmartNotesStem.parseFrontmatter(rawContent) : { metadata: {} };
+  return {
+    ...note,
+    metadata: { ...(note.metadata || {}), ...(parsed.metadata || {}) },
+    templateType: note.templateType || parsed.metadata?.template || 'blank',
+  };
+}
+
+function setSyncPill(mode) {
+  const pill = $('#storage-sync-pill');
+  if (!pill) return;
+  if (mode === 'synced') {
+    pill.textContent = language === 'en' ? 'IndexedDB · Synced' : 'IndexedDB · 已同步';
+    pill.className = 'sync-pill local';
+  } else if (mode === 'offline') {
+    pill.textContent = language === 'en' ? 'IndexedDB · Local' : 'IndexedDB · 本地离线';
+    pill.className = 'sync-pill';
+  }
+}
 
 function escapeHtml(value) {
   return String(value ?? '').replace(/[&<>'"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[c]));
@@ -204,6 +231,9 @@ function safeLinkUrl(url, { image = false } = {}) {
 }
 
 function renderMath(latex, displayMode) {
+  if (window.SmartNotesStem) {
+    return window.SmartNotesStem.renderMathWithMacros(latex, displayMode, window.katex);
+  }
   if (window.katex && typeof window.katex.renderToString === 'function') {
     try {
       return window.katex.renderToString(latex, {displayMode, throwOnError: false, output: 'html'});
@@ -216,9 +246,18 @@ function renderMath(latex, displayMode) {
 function renderMarkdown(src) {
   const store = [];
   const put = html => { store.push(html); return `\u0000${store.length - 1}\u0000`; };
-  let text = (src || '').replace(/\r\n/g, '\n').replace(/<!--\s*ink:[A-Za-z0-9+/=]*\s*-->/g, '');
+  const fmParsed = window.SmartNotesStem ? window.SmartNotesStem.parseFrontmatter(src || '') : { metadata: {}, body: src || '' };
+  const metaHtml = window.SmartNotesStem ? window.SmartNotesStem.renderMetadataBarHtml(fmParsed.metadata, language) : '';
+  let text = (fmParsed.body || '').replace(/\r\n/g, '\n').replace(/<!--\s*ink:[A-Za-z0-9+/=]*\s*-->/g, '');
   text = text.replace(/<!--pdf:[^>]+-->/g, '');
-  text = text.replace(/```[^\n]*\n?([\s\S]*?)```/g, (_m, code) => put(`<pre><code>${escapeHtml(code.replace(/\n$/, ''))}</code></pre>`));
+  text = text.replace(/```([a-zA-Z0-9_+-]*)[ \t]*\n?([\s\S]*?)```/g, (_m, lang, code) => {
+    if (window.SmartNotesStem) {
+      const hl = window.SmartNotesStem.highlightCode(code, lang);
+      const badge = hl.language ? `<span class="code-lang-badge">${escapeHtml(hl.language)}</span>` : '';
+      return put(`<pre class="code-block" data-lang="${escapeHtml(hl.language)}">${badge}<code>${hl.html}</code></pre>`);
+    }
+    return put(`<pre><code>${escapeHtml(code.replace(/\n$/, ''))}</code></pre>`);
+  });
   text = text.replace(/\$\$([\s\S]+?)\$\$/g, (_m, tex) => put(renderMath(tex.trim(), true)));
   text = text.replace(/\\\[([\s\S]+?)\\\]/g, (_m, tex) => put(renderMath(tex.trim(), true)));
   text = text.replace(/`([^`\n]+)`/g, (_m, code) => put(`<code>${escapeHtml(code)}</code>`));
@@ -227,8 +266,8 @@ function renderMarkdown(src) {
   text = escapeHtml(text);
   text = text.replace(/\[\[([^\[\]|]+?)(?:\|([^\[\]]+?))?\]\]/g, (_m, target, alias) =>
     `<a class="wiki-link" data-wiki="${target.trim()}">${(alias || target).trim()}</a>`);
-  text = text.replace(/!\[([^\]]*)\]\(([^)]+)\)(?:\{([^}]*)\})?/g, (_m, alt, src, attrText) => {
-    const safe = safeLinkUrl(src, {image: true});
+  text = text.replace(/!\[([^\]]*)\]\(([^)]+)\)(?:\{([^}]*)\})?/g, (_m, alt, srcUrl, attrText) => {
+    const safe = safeLinkUrl(srcUrl, {image: true});
     if (safe === null) return `<span>${alt}</span>`;
     if (!attrText) return `<img alt="${alt}" src="${safe}" loading="lazy">`;
     const parsed = parseFigureAttrs(attrText);
@@ -249,23 +288,58 @@ function renderMarkdown(src) {
   const out = [];
   let para = [];
   let listType = null;
-  const flushPara = () => { if (para.length) { out.push(`<p>${para.join('<br>')}</p>`); para = []; } };
+  let quoteBlock = null; // { callout: {type,title,icon}|null, lines: [] }
+  let paraIdx = 0;
+
+  const flushPara = () => {
+    if (para.length) {
+      out.push(`<p data-para-idx="${paraIdx++}">${para.join('<br>')}</p>`);
+      para = [];
+    }
+  };
   const closeList = () => { if (listType) { out.push(`</${listType}>`); listType = null; } };
-  const closeAll = () => { flushPara(); closeList(); };
+  const closeQuote = () => {
+    if (!quoteBlock) return;
+    if (quoteBlock.callout) {
+      const c = quoteBlock.callout;
+      const bodyLines = quoteBlock.lines.map(l => `<p>${l}</p>`).join('') || '<p></p>';
+      out.push(`<div class="note-callout callout-${escapeHtml(c.type)}" data-para-idx="${paraIdx++}"><div class="note-callout-title"><span>${c.icon}</span><span>${escapeHtml(c.title)}</span></div><div class="note-callout-body">${bodyLines}</div></div>`);
+    } else {
+      out.push(`<blockquote data-para-idx="${paraIdx++}">${quoteBlock.lines.join('<br>')}</blockquote>`);
+    }
+    quoteBlock = null;
+  };
+  const closeAll = () => { flushPara(); closeList(); closeQuote(); };
+
   for (const line of text.split('\n')) {
     const t = line.trim();
     if (!t) { closeAll(); continue; }
     let m;
-    if (/^\u0000\d+\u0000$/.test(t)) { closeAll(); out.push(t); continue; }
-    if ((m = t.match(/^(#{1,6})\s+(.*)$/))) { closeAll(); const lvl = m[1].length; out.push(`<h${lvl}>${m[2]}</h${lvl}>`); continue; }
+    if (/^\u0000\d+\u0000$/.test(t)) { closeAll(); out.push(`<div data-para-idx="${paraIdx++}">${t}</div>`); continue; }
+    if ((m = t.match(/^(#{1,6})\s+(.*)$/))) { closeAll(); const lvl = m[1].length; out.push(`<h${lvl} data-para-idx="${paraIdx++}">${m[2]}</h${lvl}>`); continue; }
     if (/^(---+|\*\*\*+)$/.test(t)) { closeAll(); out.push('<hr>'); continue; }
-    if ((m = t.match(/^>\s?(.*)$/))) { flushPara(); closeList(); out.push(`<blockquote>${m[1]}</blockquote>`); continue; }
+    if ((m = t.match(/^&gt;\s?(.*)$/))) {
+      flushPara();
+      closeList();
+      const bodyLine = m[1];
+      const callout = !quoteBlock && window.SmartNotesStem ? window.SmartNotesStem.parseCalloutHeader(bodyLine) : null;
+      if (callout) {
+        quoteBlock = { callout, lines: [] };
+      } else if (quoteBlock) {
+        quoteBlock.lines.push(bodyLine);
+      } else {
+        quoteBlock = { callout: null, lines: [bodyLine] };
+      }
+      continue;
+    }
+    closeQuote();
     if ((m = t.match(/^[-*]\s+(.*)$/))) { flushPara(); if (listType !== 'ul') { closeList(); out.push('<ul>'); listType = 'ul'; } out.push(`<li>${m[1]}</li>`); continue; }
     if ((m = t.match(/^\d+\.\s+(.*)$/))) { flushPara(); if (listType !== 'ol') { closeList(); out.push('<ol>'); listType = 'ol'; } out.push(`<li>${m[1]}</li>`); continue; }
     para.push(t);
   }
   closeAll();
-  return out.join('\n').replace(/\u0000(\d+)\u0000/g, (_m, i) => store[+i]) || `<p class="notes-empty-hint">（空）</p>`;
+  const bodyHtml = out.join('\n').replace(/\u0000(\d+)\u0000/g, (_m, i) => store[+i]);
+  return (metaHtml + bodyHtml) || `<p class="notes-empty-hint">（空）</p>`;
 }
 
 /* ---------- editable image figures ---------- */
@@ -1669,29 +1743,54 @@ function renderList() {
       else if (!allowedCats.has(note.categoryId)) return false;
     }
     if (activeTag && !note.tags.includes(activeTag)) return false;
+    if (activeMastery && (note.metadata?.mastery || '') !== activeMastery) return false;
     if (!query) return true;
+    const domain = (note.metadata?.domain || '').toLocaleLowerCase();
     return note.title.toLocaleLowerCase().includes(query)
+      || domain.includes(query)
       || (note.plainTextIndex || '').toLocaleLowerCase().includes(query)
       || (note.content || '').toLocaleLowerCase().includes(query)
       || note.tags.some(tag => tag.toLocaleLowerCase().includes(query));
   });
+  const emptyState = $('#notes-empty-state');
+  if (emptyState) emptyState.hidden = items.length > 0;
   $('#notes-list-empty').hidden = items.length > 0;
+  const masteryLabels = language === 'en'
+    ? { unknown: 'Unknown', learning: 'Learning', mastered: 'Mastered' }
+    : { unknown: '未掌握', learning: '学习中', mastered: '已掌握' };
   list.innerHTML = items.map(note => {
     const shownTags = note.tags.slice(0, 4);
     const hiddenTags = note.tags.slice(4);
     const catLabel = note.sectionName ? `${note.notebookName} / ${note.sectionName}` : (note.notebookName || note.group || '');
     const modeBadge = note.editorMode === 'whiteboard' ? `<span class="notes-item-mode">🎨 白板</span>` : '';
+    const mKey = note.metadata?.mastery;
+    const masteryBadge = mKey && masteryLabels[mKey] ? `<span class="note-meta-chip mastery-${escapeHtml(mKey)}">${escapeHtml(masteryLabels[mKey])}</span>` : '';
+    const domainBadge = note.metadata?.domain ? `<span>${escapeHtml(note.metadata.domain)}</span>` : '';
     return `
-    <li class="notes-item ${note.id === currentId ? 'active' : ''}" data-id="${note.id}">
+    <li class="notes-item ${note.id === currentId ? 'active' : ''}" data-id="${note.id}" draggable="true">
       <div class="notes-item-title">${note.pinned ? `<span class="notes-pin-dot" title="${uiText('置顶')}">●</span>` : ''}${escapeHtml(note.title) || uiText('未命名')}</div>
       <div class="notes-item-meta"><span class="notes-item-date">${escapeHtml((note.updated_at || '').replace('T', ' ').slice(0, 16))}</span> ${escapeHtml((note.summary || note.plainTextIndex || note.content || '').replace(/<!--[\s\S]*?-->/g, '').replace(/\s+/g, ' ').trim().slice(0, 48))}</div>
-      ${(modeBadge || catLabel || note.tags.length) ? `<div class="notes-item-tags">${modeBadge}${catLabel ? `<span class="notes-item-group">📓 ${escapeHtml(catLabel)}</span>` : ''}${shownTags.map(tag => `<span>${escapeHtml(tag)}</span>`).join('')}${hiddenTags.length ? `<span class="notes-item-tag-more" title="${escapeHtml(hiddenTags.join('、'))}">+${hiddenTags.length}</span>` : ''}</div>` : ''}
+      ${(modeBadge || masteryBadge || domainBadge || catLabel || note.tags.length) ? `<div class="notes-item-tags">${modeBadge}${masteryBadge}${domainBadge}${catLabel ? `<span class="notes-item-group">📓 ${escapeHtml(catLabel)}</span>` : ''}${shownTags.map(tag => `<span>${escapeHtml(tag)}</span>`).join('')}${hiddenTags.length ? `<span class="notes-item-tag-more" title="${escapeHtml(hiddenTags.join('、'))}">+${hiddenTags.length}</span>` : ''}</div>` : ''}
     </li>`;
   }).join('');
 }
 
 async function loadNotes(keepCurrent = true) {
-  notes = await request('/api/notes');
+  try {
+    const remote = await request('/api/notes');
+    notes = (remote || []).map(enrichNoteMeta);
+    if (localStore) {
+      await localStore.syncFromBackend(notes);
+      setSyncPill('synced');
+    }
+  } catch (err) {
+    if (localStore) {
+      notes = (await localStore.listCards()).map(enrichNoteMeta);
+      setSyncPill('offline');
+    } else {
+      throw err;
+    }
+  }
   if (!keepCurrent || !notes.some(note => note.id === currentId)) {
     if (currentId !== null && !notes.some(note => note.id === currentId)) {
       currentId = null;
@@ -1699,8 +1798,9 @@ async function loadNotes(keepCurrent = true) {
     }
   }
   renderTags();
-  await loadCategories();
+  try { await loadCategories(); } catch (_) { /* offline */ }
   renderList();
+  window.dispatchEvent(new CustomEvent('smartnotes:notes-loaded', { detail: { notes } }));
 }
 
 /* ---------- editor ---------- */
@@ -1810,8 +1910,19 @@ function applyView() {
 
 async function openNote(id) {
   if (dirty && currentId !== null && currentId !== id) await saveNote(true);
-  const detail = await request(`/api/notes/${id}`);
-  currentId = id;
+  let detail;
+  try {
+    detail = enrichNoteMeta(await request(`/api/notes/${id}`));
+    if (localStore) await localStore.saveCard(detail);
+  } catch (err) {
+    if (localStore) {
+      detail = enrichNoteMeta(await localStore.getCard(id));
+      if (!detail) throw err;
+    } else {
+      throw err;
+    }
+  }
+  currentId = detail.id;
   currentEditorMode = detail.editorMode === 'whiteboard' ? 'whiteboard' : 'hybrid';
   currentCategoryId = detail.categoryId || null;
   if ($('#note-category-select')) {
@@ -1972,11 +2083,25 @@ async function saveNote(silent = false, options = {}) {
     };
   }
   try {
-    const detail = await request(`/api/notes/${currentId}`, {
-      method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload),
-    });
+    let detail;
+    if (localStore) {
+      await localStore.saveCard({ id: currentId, ...payload });
+    }
+    try {
+      detail = enrichNoteMeta(await request(`/api/notes/${currentId}`, {
+        method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload),
+      }));
+      if (localStore) {
+        await localStore.saveCard(detail);
+        setSyncPill('synced');
+      }
+    } catch (netErr) {
+      if (!localStore) throw netErr;
+      detail = enrichNoteMeta(await localStore.getCard(currentId));
+      setSyncPill('offline');
+    }
     notes = notes.map(note => note.id === currentId
-      ? {
+      ? enrichNoteMeta({
           ...note,
           title: detail.title,
           content: detail.content,
@@ -1986,12 +2111,16 @@ async function saveNote(silent = false, options = {}) {
           group: detail.group,
           categoryId: detail.categoryId,
           editorMode: detail.editorMode,
+          metadata: detail.metadata,
+          templateType: detail.templateType,
+          hybridData: detail.hybridData,
+          whiteboardData: detail.whiteboardData,
           plainTextIndex: detail.plainTextIndex,
           notebookId: detail.notebookId,
           notebookName: detail.notebookName,
           sectionName: detail.sectionName,
           updated_at: detail.updated_at,
-        }
+        })
       : note);
     renderList();
     renderContext(detail);
@@ -2002,6 +2131,7 @@ async function saveNote(silent = false, options = {}) {
     }
     $('#notes-saved-at').textContent = `${text.savedAt} ${(detail.updated_at || '').replace('T', ' ').slice(0, 16)}`;
     setDirty(false);
+    window.dispatchEvent(new CustomEvent('smartnotes:note-saved', { detail: { note: detail } }));
     if (!silent) toast(text.saved);
   } catch (error) {
     $('#notes-status').textContent = text.failed + error.message;
@@ -2096,6 +2226,7 @@ async function runOrganize() {
 
 function applyOrganize(mode) {
   if (!organizeResult) return;
+  window.SmartNotesCopilot?.captureCurrentSnapshot?.(mode === 'replace' ? 'AI 整理替换正文' : 'AI 整理追加到末尾');
   const area = $('#note-content');
   if (mode === 'replace') {
     area.value = organizeResult;
@@ -2129,6 +2260,7 @@ async function runExpand() {
       method: 'POST', headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({instruction, selection}),
     });
+    await window.SmartNotesCopilot?.captureCurrentSnapshot?.('AI 扩写 / 续写');
     const insertAt = area.selectionEnd || area.value.length;
     const prefix = area.value && !/\n\s*$/.test(area.value.slice(0, insertAt)) ? '\n\n' : '';
     area.value = area.value.slice(0, insertAt) + prefix + result.text + area.value.slice(insertAt);
@@ -3914,82 +4046,84 @@ $('#notes-list').addEventListener('click', event => {
   const item = event.target.closest('.notes-item');
   if (item) openNote(Number(item.dataset.id));
 });
+$('#notes-list').addEventListener('dragstart', event => {
+  const item = event.target.closest('.notes-item');
+  if (!item || !event.dataTransfer) return;
+  event.dataTransfer.setData('text/smart-note-id', item.dataset.id);
+  event.dataTransfer.setData('text/plain', item.dataset.id);
+  event.dataTransfer.effectAllowed = 'copy';
+});
 $('#notes-list').addEventListener('contextmenu', event => {
   const item = event.target.closest('.notes-item');
   if (!item) return;
   event.preventDefault();
   openNoteMenu(event, Number(item.dataset.id));
 });
-function noteTemplate(kind) {
-  if (language === 'en') {
-    const templates = {
-  "cornell": {
-    "title": "Cornell notes",
-    "content": "# Topic\n\n## Cues / keywords\n\n\n## Notes\n\n\n## Summary\n"
-  },
-  "class": {
-    "title": "Class notes",
-    "content": "# Course / date\n\n## Key points\n\n\n## Examples\n\n\n## Questions\n\n- \n"
-  },
-  "reading": {
-    "title": "Reading notes",
-    "content": "# Book / author\n\n## Key ideas\n\n\n## Quotes\n\n> \n\n## My thoughts\n\n"
-  },
-  "meeting": {
-    "title": "Meeting minutes",
-    "content": "# Meeting minutes\n\n- Time:\n- Location:\n- Attendees:\n\n## Agenda\n\n\n## Decisions / actions\n\n- [ ] \n"
-  },
-  "project": {
-    "title": "Project plan",
-    "content": "# Project name\n\n- Goal:\n- Deadline:\n\n## Milestones\n\n- [ ] \n\n## Risks\n\n"
-  },
-  "weekly": {
-    "title": "Weekly plan",
-    "content": "# This week\n\n## Priorities\n\n- \n\n## Each day\n\n- Monday:\n- Tuesday:\n- Wednesday:\n- Thursday:\n- Friday:\n"
-  },
-  "lab": {
-    "title": "Lab report",
-    "content": "# Experiment\n\n## Objective\n\n## Principles\n\n## Equipment\n\n## Procedure\n\n## Data\n\n## Analysis\n\n## Conclusion\n"
-  },
-  "todo": {
-    "title": "Checklist",
-    "content": "# Checklist\n\n- [ ] \n- [ ] \n"
-  },
-  "blank": {
-    "title": "Untitled note",
-    "content": ""
+function renderTemplateMetaFields(kind) {
+  const box = $('#note-tpl-meta-fields');
+  if (!box) return;
+  const en = language === 'en';
+  if (kind === 'concept') {
+    box.hidden = false;
+    box.innerHTML = `
+      <label><span>${en ? 'Domain' : '学科 / 领域'}</span><input id="tpl-meta-domain" type="text" placeholder="${en ? 'e.g. Quantum Mechanics' : '如：量子力学 / 实分析'}"></label>
+      <label><span>${en ? 'Mastery' : '掌握度'}</span><select id="tpl-meta-mastery">
+        <option value="unknown">${en ? 'Unknown' : '未掌握'}</option>
+        <option value="learning" selected>${en ? 'Learning' : '学习中'}</option>
+        <option value="mastered">${en ? 'Mastered' : '已掌握'}</option>
+      </select></label>`;
+  } else if (kind === 'paper') {
+    box.hidden = false;
+    box.innerHTML = `
+      <label><span>${en ? 'Authors' : '作者'}</span><input id="tpl-meta-authors" type="text" placeholder="Vaswani et al."></label>
+      <label><span>${en ? 'Year' : '年份'}</span><input id="tpl-meta-year" type="text" value="${new Date().getFullYear()}"></label>
+      <label><span>${en ? 'Source URL / DOI' : '来源链接 / DOI'}</span><input id="tpl-meta-sourceUrl" type="url" placeholder="https://arxiv.org/abs/..."></label>`;
+  } else if (kind === 'experiment') {
+    box.hidden = false;
+    box.innerHTML = `
+      <label><span>${en ? 'Date' : '实验日期'}</span><input id="tpl-meta-date" type="date" value="${new Date().toISOString().slice(0, 10)}"></label>
+      <label><span>${en ? 'Status' : '实验状态'}</span><select id="tpl-meta-status">
+        <option value="planned">${en ? 'Planned' : '计划中'}</option>
+        <option value="running" selected>${en ? 'Running' : '进行中'}</option>
+        <option value="completed">${en ? 'Completed' : '已完成'}</option>
+        <option value="blocked">${en ? 'Blocked' : '受阻'}</option>
+      </select></label>`;
+  } else if (kind === 'error_review') {
+    box.hidden = false;
+    box.innerHTML = `
+      <label><span>${en ? 'Error Tags (comma separated)' : '错因标签（逗号分隔）'}</span><input id="tpl-meta-errorTags" type="text" placeholder="${en ? 'sign-error, boundary-case' : '量纲遗漏, 边界条件'}"></label>
+      <label><span>${en ? 'Mastery' : '掌握度'}</span><select id="tpl-meta-mastery">
+        <option value="unknown" selected>${en ? 'Unknown' : '未掌握'}</option>
+        <option value="learning">${en ? 'Learning' : '学习中'}</option>
+        <option value="mastered">${en ? 'Mastered' : '已掌握'}</option>
+      </select></label>`;
+  } else {
+    box.hidden = true;
+    box.innerHTML = '';
   }
-};
-    return kind === 'journal' ? {title:'Journal', content:`# ${new Date().toLocaleDateString('en-US')}\n\n`} : {...(templates[kind] || templates.blank)};
+}
+
+function collectTemplateMeta(kind) {
+  const val = id => ($(`#tpl-meta-${id}`)?.value || '').trim();
+  if (kind === 'concept') return { domain: val('domain'), mastery: val('mastery') || 'learning' };
+  if (kind === 'paper') return { authors: val('authors'), year: val('year'), sourceUrl: val('sourceUrl') };
+  if (kind === 'experiment') return { date: val('date'), status: val('status') || 'running' };
+  if (kind === 'error_review') return { errorTags: val('errorTags'), mastery: val('mastery') || 'unknown' };
+  return {};
+}
+
+function noteTemplate(kind, metaOverrides = null) {
+  if (window.SmartNotesStem) {
+    return window.SmartNotesStem.buildStemTemplate(kind, metaOverrides || collectTemplateMeta(kind), language);
   }
-  switch (kind) {
-    case 'cornell':
-      return {title: uiText('康奈尔笔记'), content: '# 主题\n\n## 线索 / 关键词\n\n\n## 笔记\n\n\n## 总结\n'};
-    case 'class':
-      return {title: uiText('课堂笔记'), content: '# 课程 / 日期\n\n## 要点\n\n\n## 例题\n\n\n## 疑问\n\n- \n'};
-    case 'reading':
-      return {title: uiText('读书笔记'), content: '# 书名 / 作者\n\n## 核心观点\n\n\n## 精彩摘录\n\n> \n\n## 我的思考\n\n'};
-    case 'meeting':
-      return {title: uiText('会议纪要'), content: '# 会议纪要\n\n- 时间：\n- 地点：\n- 参会人：\n\n## 议题\n\n\n## 结论 / 待办\n\n- [ ] \n'};
-    case 'project':
-      return {title: uiText('项目计划'), content: '# 项目名称\n\n- 目标：\n- 截止：\n\n## 里程碑\n\n- [ ] \n\n## 风险\n\n'};
-    case 'weekly':
-      return {title: uiText('周计划'), content: '# 本周计划\n\n## 重点\n\n- \n\n## 每日\n\n- 周一：\n- 周二：\n- 周三：\n- 周四：\n- 周五：\n'};
-    case 'journal':
-      return {title: uiText('日记'), content: `# ${new Date().toLocaleDateString(language === 'en' ? 'en-US' : 'zh-CN')}\n\n`};
-    case 'lab':
-      return {title: uiText('实验报告'), content: '# 实验名称\n\n## 目的\n\n## 原理\n\n## 器材\n\n## 步骤\n\n## 数据\n\n## 分析\n\n## 结论\n'};
-    case 'todo':
-      return {title: uiText('待办清单'), content: '# 待办清单\n\n- [ ] \n- [ ] \n'};
-    default:
-      return {title: uiText('未命名笔记'), content: ''};
-  }
+  return { title: uiText('未命名笔记'), content: '' };
 }
 $('#note-new').addEventListener('click', () => {
   const modal = $('#note-new-modal');
   if (!modal) return;
   if ($('#note-new-title-input')) $('#note-new-title-input').value = '';
   renderCategorySelects();
+  renderTemplateMetaFields($('#note-template')?.value || 'concept');
   if (typeof modal.showModal === 'function') modal.showModal();
   else modal.setAttribute('open', '');
 });
@@ -4000,27 +4134,37 @@ $('#note-new-modal-close')?.addEventListener('click', () => {
   else modal?.removeAttribute('open');
 });
 
-async function createNoteWithMode(mode) {
+async function createNoteWithMode(mode, explicitTpl = null, explicitMeta = null) {
   const modal = $('#note-new-modal');
   const titleInput = ($('#note-new-title-input')?.value || '').trim();
   const catVal = $('#note-new-category-select')?.value;
   const categoryId = catVal ? Number(catVal) : undefined;
   const sel = document.querySelector('#note-template');
-  const tpl = noteTemplate(sel ? sel.value : 'blank');
+  const tplKind = explicitTpl || (sel ? sel.value : 'concept');
+  const tpl = noteTemplate(tplKind, explicitMeta);
   const title = titleInput || (mode === 'whiteboard' ? uiText('未命名白板') : tpl.title);
   const content = mode === 'whiteboard' ? '' : tpl.content;
   const body = mode === 'whiteboard'
-    ? { title, content: '', editorMode: 'whiteboard', whiteboardData: { elements: [], appState: { panX: 0, panY: 0, zoom: 1 }, files: {} }, categoryId }
+    ? { title, content: '', editorMode: 'whiteboard', whiteboardData: { elements: [], appState: { panX: 0, panY: 0, zoom: 1 }, files: {}, frames: [], edges: [] }, categoryId }
     : { title, content, editorMode: 'hybrid', hybridData: { markdown: content, floatingObjects: [] }, categoryId };
-  const created = await request('/api/notes', {
-    method: 'POST', headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify(body),
-  });
+  let created;
+  try {
+    created = await request('/api/notes', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(body),
+    });
+    if (localStore) await localStore.saveCard({ ...created, templateType: tpl.templateType, metadata: tpl.metadata });
+  } catch (err) {
+    if (!localStore) throw err;
+    created = await localStore.saveCard({ ...body, templateType: tpl.templateType, metadata: tpl.metadata });
+    setSyncPill('offline');
+  }
   if (modal?.close) modal.close();
   else modal?.removeAttribute('open');
   await loadNotes(false);
   await openNote(created.id);
   $('#note-title').focus();
+  return created;
 }
 
 $('#note-create-hybrid')?.addEventListener('click', () => createNoteWithMode('hybrid'));
@@ -4030,10 +4174,20 @@ $('#note-create-whiteboard')?.addEventListener('click', () => createNoteWithMode
 $('#note-new-templates')?.addEventListener('click', event => {
   const pill = event.target.closest('.note-tpl-pill');
   if (!pill) return;
-  const tpl = pill.dataset.tpl || 'blank';
+  const tpl = pill.dataset.tpl || 'concept';
   document.querySelectorAll('#note-new-templates .note-tpl-pill').forEach(p => p.classList.toggle('active', p === pill));
   const sel = $('#note-template');
   if (sel) sel.value = tpl;
+  renderTemplateMetaFields(tpl);
+});
+$('#notes-meta-filter')?.addEventListener('click', event => {
+  const btn = event.target.closest('[data-mastery-filter]');
+  if (!btn) return;
+  activeMastery = btn.dataset.masteryFilter || '';
+  document.querySelectorAll('#notes-meta-filter [data-mastery-filter]').forEach(el =>
+    el.classList.toggle('active', el === btn)
+  );
+  renderList();
 });
 
 $('#note-mode-badge')?.addEventListener('click', async () => {
@@ -4087,30 +4241,35 @@ $('#note-mode-badge')?.addEventListener('click', async () => {
 })();
 $('#notes-export-all').addEventListener('click', async () => {
   try {
-    const all = await request('/api/notes');
-    const backup = {
-      app: 'smart-notes',
-      version: 2,
-      exported_at: new Date().toISOString(),
-      notes: (all || []).map(n => ({
-        title: n.title,
-        content: n.content,
-        tags: n.tags,
-        pinned: n.pinned,
-        group: n.group,
-        editorMode: n.editorMode || 'hybrid',
-        hybridData: n.hybridData || null,
-        whiteboardData: n.whiteboardData || null,
-      })),
-    };
+    let all = notes;
+    try { all = await request('/api/notes'); } catch (_) { /* use local IndexedDB notes */ }
+    const backup = localStore
+      ? await localStore.exportBundle(all)
+      : {
+          app: 'smart-notes',
+          format: 'smart-notes-bundle',
+          version: 3,
+          exported_at: new Date().toISOString(),
+          notes: (all || []).map(n => ({
+            title: n.title,
+            content: n.content,
+            tags: n.tags,
+            pinned: n.pinned,
+            group: n.group,
+            editorMode: n.editorMode || 'hybrid',
+            hybridData: n.hybridData || null,
+            whiteboardData: n.whiteboardData || null,
+          })),
+        };
     const blob = new Blob([JSON.stringify(backup, null, 2)], {type: 'application/json'});
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `smart-notes-${new Date().toISOString().slice(0, 10)}.json`;
+    a.download = `smart-notes-bundle-${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 5000);
-    toast(language === 'en' ? `Exported ${backup.notes.length} notes` : `已导出 ${backup.notes.length} 篇笔记`);
+    const totalCount = (backup.cards || backup.notes || []).length;
+    toast(language === 'en' ? `Exported ${totalCount} cards (Markdown + JSON Canvas)` : `已导出 ${totalCount} 篇卡片（Markdown + JSON Canvas 数据包）`);
   } catch (err) { toast(text.failed + err.message); }
 });
 $('#notes-import-backup').addEventListener('click', () => $('#notes-backup-file').click());
@@ -4119,26 +4278,46 @@ $('#notes-backup-file').addEventListener('change', async event => {
   event.target.value = '';
   if (!file) return;
   try {
-    const parsed = JSON.parse(await file.text());
-    const list = Array.isArray(parsed) ? parsed : (parsed.notes || []);
+    const rawText = await file.text();
     let count = 0;
-    for (const n of list) {
-      if (!n || typeof n.title !== 'string') continue;
-      const payload = {
-        title: n.title,
-        content: n.content || '',
-        tags: Array.isArray(n.tags) ? n.tags : [],
-        pinned: !!n.pinned,
-        group: typeof n.group === 'string' ? n.group : null,
-      };
-      if (n.editorMode === 'hybrid' || n.editorMode === 'whiteboard') payload.editorMode = n.editorMode;
-      if (n.hybridData && typeof n.hybridData === 'object') payload.hybridData = n.hybridData;
-      if (n.whiteboardData && typeof n.whiteboardData === 'object') payload.whiteboardData = n.whiteboardData;
-      await request('/api/notes', {
-        method: 'POST', headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify(payload),
-      });
-      count += 1;
+    if (/\.md$/i.test(file.name)) {
+      const title = file.name.replace(/\.md$/i, '') || uiText('未命名笔记');
+      try {
+        const created = await request('/api/notes', {
+          method: 'POST', headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({ title, content: rawText, editorMode: 'hybrid' }),
+        });
+        if (localStore) await localStore.saveCard(created);
+      } catch (_) {
+        if (localStore) await localStore.saveCard({ title, content: rawText, editorMode: 'hybrid' });
+      }
+      count = 1;
+    } else {
+      const parsed = JSON.parse(rawText);
+      const imported = localStore ? await localStore.importBundle(parsed) : null;
+      const list = imported
+        ? imported.cards
+        : (Array.isArray(parsed) ? parsed : (parsed.cards || parsed.notes || []));
+      for (const n of list) {
+        if (!n || typeof n.title !== 'string') continue;
+        const payload = {
+          title: n.title,
+          content: n.content || '',
+          tags: Array.isArray(n.tags) ? n.tags : [],
+          pinned: !!n.pinned,
+          group: typeof n.group === 'string' ? n.group : null,
+        };
+        if (n.editorMode === 'hybrid' || n.editorMode === 'whiteboard') payload.editorMode = n.editorMode;
+        if (n.hybridData && typeof n.hybridData === 'object') payload.hybridData = n.hybridData;
+        if (n.whiteboardData && typeof n.whiteboardData === 'object') payload.whiteboardData = n.whiteboardData;
+        try {
+          await request('/api/notes', {
+            method: 'POST', headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify(payload),
+          });
+        } catch (_) { /* already saved to IndexedDB via importBundle */ }
+        count += 1;
+      }
     }
     await loadNotes(false);
     toast(language === 'en' ? `Imported ${count} notes` : `已导入 ${count} 篇笔记`);
@@ -4998,12 +5177,101 @@ async function uploadNoteImageDataUrl(dataUrl) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ image: dataUrl }),
     });
-    return res.url || null;
+    return res.image_url || res.url || null;
   } catch (err) {
+    if (localStore) {
+      await localStore.saveBlob(dataUrl);
+      return dataUrl;
+    }
     toast(text.failed + err.message);
     return null;
   }
 }
+
+window.SmartNotesApp = {
+  getStorage: () => localStore,
+  getNotes: () => notes,
+  getCurrentId: () => currentId,
+  getCurrentNote: () => notes.find(n => n.id === currentId) || null,
+  getCurrentMode: () => currentEditorMode,
+  getCategories: () => categoryTree,
+  getContent: () => $('#note-content')?.value || '',
+  setContent: (val, { markDirty = true, render = true } = {}) => {
+    const area = $('#note-content');
+    if (area) area.value = val;
+    if (markDirty) setDirty(true);
+    if (render && view === 'preview') renderPreview();
+  },
+  openNote,
+  saveNote,
+  loadNotes,
+  createNoteWithMode,
+  createCardQuiet: async ({ title, content = '', templateType = 'blank', metadata = {} }) => {
+    const body = {
+      title: (title || uiText('未命名笔记')).trim().slice(0, 200),
+      content,
+      editorMode: 'hybrid',
+      hybridData: { markdown: content, floatingObjects: [] },
+      categoryId: currentCategoryId || undefined,
+    };
+    let created;
+    try {
+      created = enrichNoteMeta(await request('/api/notes', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify(body),
+      }));
+      if (localStore) await localStore.saveCard({ ...created, templateType, metadata });
+    } catch (err) {
+      if (!localStore) throw err;
+      created = enrichNoteMeta(await localStore.saveCard({ ...body, templateType, metadata }));
+      setSyncPill('offline');
+    }
+    notes = [created, ...notes.filter(n => n.id !== created.id)];
+    renderList();
+    window.dispatchEvent(new CustomEvent('smartnotes:notes-loaded', { detail: { notes } }));
+    return created;
+  },
+  createAndOpenWikiNote,
+  renderMarkdown,
+  setView: nextView => { view = nextView; applyView(); },
+  toast,
+  focusParagraph: async (cardId, paraIndex) => {
+    if (String(currentId) !== String(cardId)) await openNote(cardId);
+    if (currentEditorMode !== 'whiteboard') {
+      view = 'preview';
+      applyView();
+      const target = document.querySelector(`#note-preview [data-para-idx="${paraIndex}"]`) || $('#note-preview');
+      if (target) {
+        target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        target.classList.remove('note-cite-highlight');
+        void target.offsetWidth;
+        target.classList.add('note-cite-highlight');
+      }
+    }
+  },
+};
+
+window.SmartNotesCommandPalette?.init({
+  getNotes: () => notes,
+  openNote: id => openNote(id),
+  createTemplate: async kind => {
+    if (kind === 'whiteboard') return createNoteWithMode('whiteboard');
+    return createNoteWithMode('hybrid', kind, {});
+  },
+  switchView: nextView => { view = nextView; applyView(); },
+  exportBundle: () => $('#notes-export-all')?.click(),
+  importBundle: () => $('#notes-import-backup')?.click(),
+  openAiSettings: () => $('#api-settings-open')?.click(),
+  openAskDialog: () => $('#notes-ask-open')?.click(),
+  cycleTheme: () => {
+    const sel = $('#theme-select');
+    if (!sel) return;
+    const vals = ['forest', 'ocean', 'violet', 'night'];
+    const next = vals[(vals.indexOf(sel.value) + 1) % vals.length];
+    sel.value = next;
+    sel.dispatchEvent(new Event('change'));
+  },
+});
 
 window.NotesHybridLayer?.init({
   getNotes: () => notes,

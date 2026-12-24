@@ -217,7 +217,15 @@
     "用 [[标题]] 添加链接": "Use [[Title]] to add links",
     "还没有其它笔记链接到这里": "No other notes link here yet",
     "点上方「AI 相关」查找相关笔记": "Click AI related to find related notes",
-    "（没有生成标签）": "No tags generated"
+    "（没有生成标签）": "No tags generated",
+    "命令": "Commands",
+    "全局命令面板 (Ctrl+K)": "Command Palette (Ctrl+K)",
+    "未掌握": "Unknown",
+    "学习中": "Learning",
+    "已掌握": "Mastered",
+    "理工科研究模板（附带元数据）": "STEM Research Templates (with Frontmatter)",
+    "导出 Markdown + JSON Canvas 数据包": "Export Markdown + JSON Canvas bundle",
+    "导入 JSON / JSON Canvas / Markdown": "Import JSON / JSON Canvas / Markdown"
   };
 
   const isEnglish = () => localStorage.getItem('smart-notes-lang') === 'en';

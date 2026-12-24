@@ -481,6 +481,14 @@
     init,
     setObjects,
     getObjects,
+    getSelectedObject: () => objects.find(o => o.id === selectedId) || null,
+    updateObjectText: (id, nextText, append = false) => {
+      const obj = objects.find(o => o.id === id);
+      if (!obj) return;
+      obj.text = append ? `${obj.text || ''}${nextText}` : nextText;
+      callbacks.markDirty();
+      render();
+    },
     setVisible,
     addObject,
     clear: () => setObjects([]),

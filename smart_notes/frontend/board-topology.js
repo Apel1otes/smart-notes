@@ -1,0 +1,558 @@
+/* =====================================================================
+   Smart Notes · Phase 2 Pure Topology, Frame, Canvas-Aware AI & Radar Engine
+   (board-topology.js — dual Browser + CommonJS module)
+   ===================================================================== */
+(function (root, factory) {
+  if (typeof module === 'object' && module.exports) {
+    module.exports = factory();
+  } else {
+    root.SmartNotesTopology = factory();
+  }
+})(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+  const EDGE_TYPES = {
+    derives: { label: '推导', color: '#2563eb', dash: [], width: 2.4 },
+    depends_on: { label: '前置依赖', color: '#64748b', dash: [7, 5], width: 2.2 },
+    conflicts: { label: '反例/冲突', color: '#dc2626', dash: [], width: 2.6 },
+    evidences: { label: '实验验证', color: '#16a34a', dash: [], width: 2.4 },
+  };
+
+  function stripFrontmatter(md) {
+    return String(md || '').replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, '').trim();
+  }
+
+  /* ---------- 1. Atomic Card Single-Source-of-Truth Resolution ---------- */
+  function resolveCardNode(node, cardsById) {
+    if (!node || (node.kind !== 'card' && node.type !== 'card') || !node.cardId) {
+      return {
+        title: node?.title || node?.text || '未命名节点',
+        excerpt: String(node?.text || '').slice(0, 120),
+        content: String(node?.text || ''),
+        mastery: 'learning',
+        domain: '',
+        missing: false,
+      };
+    }
+    const card = cardsById instanceof Map
+      ? cardsById.get(String(node.cardId))
+      : cardsById?.[String(node.cardId)];
+    if (!card) {
+      return {
+        title: `卡片 #${node.cardId}（已删除）`,
+        excerpt: '',
+        content: '',
+        mastery: 'unknown',
+        domain: '',
+        missing: true,
+      };
+    }
+    const rawMd = (card.hybridData && typeof card.hybridData.markdown === 'string')
+      ? card.hybridData.markdown
+      : (card.content || '');
+    const body = stripFrontmatter(rawMd);
+    const clean = body.replace(/<!--[\s\S]*?-->/g, '').replace(/\s+/g, ' ').trim();
+    return {
+      title: card.title || '未命名笔记',
+      excerpt: clean.slice(0, 140),
+      content: rawMd,
+      mastery: card.metadata?.mastery || 'learning',
+      domain: card.metadata?.domain || '',
+      missing: false,
+    };
+  }
+
+  function findBoardsReferencingCard(cardId, allBoards = []) {
+    const key = String(cardId);
+    const hits = [];
+    for (const board of allBoards || []) {
+      const nodes = board.nodes || board.elements || [];
+      if (nodes.some(n => (n.kind === 'card' || n.type === 'card') && String(n.cardId) === key)) {
+        hits.push(board.id);
+      }
+    }
+    return hits;
+  }
+
+  /* ---------- 2. Smart Alignment Snap Lines ---------- */
+  function computeSnapAlignment(movingRect, siblingRects = [], threshold = 8) {
+    let dx = 0;
+    let dy = 0;
+    let bestX = threshold + 1;
+    let bestY = threshold + 1;
+    const guides = [];
+
+    const mLeft = movingRect.x;
+    const mCenterX = movingRect.x + movingRect.width / 2;
+    const mRight = movingRect.x + movingRect.width;
+    const mTop = movingRect.y;
+    const mCenterY = movingRect.y + movingRect.height / 2;
+    const mBottom = movingRect.y + movingRect.height;
+
+    let guideX = null;
+    let guideY = null;
+
+    for (const s of siblingRects) {
+      const sLeft = s.x;
+      const sCenterX = s.x + s.width / 2;
+      const sRight = s.x + s.width;
+      const sTop = s.y;
+      const sCenterY = s.y + s.height / 2;
+      const sBottom = s.y + s.height;
+
+      for (const [mx, sx] of [
+        [mLeft, sLeft], [mLeft, sRight], [mCenterX, sCenterX], [mRight, sLeft], [mRight, sRight],
+      ]) {
+        const dist = Math.abs(sx - mx);
+        if (dist < bestX) {
+          bestX = dist;
+          dx = sx - mx;
+          guideX = {
+            orientation: 'v',
+            pos: sx,
+            from: Math.min(mTop, sTop) - 24,
+            to: Math.max(mBottom, sBottom) + 24,
+          };
+        }
+      }
+      for (const [my, sy] of [
+        [mTop, sTop], [mTop, sBottom], [mCenterY, sCenterY], [mBottom, sTop], [mBottom, sBottom],
+      ]) {
+        const dist = Math.abs(sy - my);
+        if (dist < bestY) {
+          bestY = dist;
+          dy = sy - my;
+          guideY = {
+            orientation: 'h',
+            pos: sy,
+            from: Math.min(mLeft, sLeft) - 24,
+            to: Math.max(mRight, sRight) + 24,
+          };
+        }
+      }
+    }
+
+    if (guideX) guides.push(guideX);
+    if (guideY) guides.push(guideY);
+    return {
+      x: Math.round(movingRect.x + dx),
+      y: Math.round(movingRect.y + dy),
+      dx,
+      dy,
+      guides,
+    };
+  }
+
+  /* ---------- 3. Frame Enclosure & Spatial + Topological Markdown Export ---------- */
+  function isNodeInsideFrame(node, frame) {
+    if (!node || !frame) return false;
+    const cx = (node.x || 0) + (node.width || 0) / 2;
+    const cy = (node.y || 0) + (node.height || 0) / 2;
+    return cx >= frame.x && cx <= frame.x + frame.width && cy >= frame.y && cy <= frame.y + frame.height;
+  }
+
+  function orderNodesSpatiallyAndTopologically(nodes, edges = []) {
+    const list = [...(nodes || [])];
+    const idSet = new Set(list.map(n => n.id));
+    // Spatial reading comparator (row buckets of 60px -> left-to-right)
+    const spatialCmp = (a, b) => {
+      const rowA = Math.round((a.y || 0) / 60);
+      const rowB = Math.round((b.y || 0) / 60);
+      if (rowA !== rowB) return rowA - rowB;
+      return (a.x || 0) - (b.x || 0);
+    };
+
+    const indegree = new Map(list.map(n => [n.id, 0]));
+    const adj = new Map(list.map(n => [n.id, []]));
+    for (const e of edges || []) {
+      if (!idSet.has(e.sourceNodeId) || !idSet.has(e.targetNodeId)) continue;
+      if (e.sourceNodeId === e.targetNodeId) continue;
+      if (e.type === 'derives' || e.type === 'depends_on') {
+        adj.get(e.sourceNodeId).push(e.targetNodeId);
+        indegree.set(e.targetNodeId, (indegree.get(e.targetNodeId) || 0) + 1);
+      }
+    }
+
+    const byId = new Map(list.map(n => [n.id, n]));
+    const ready = list.filter(n => (indegree.get(n.id) || 0) === 0).sort(spatialCmp);
+    const ordered = [];
+    const visited = new Set();
+
+    while (ready.length) {
+      const cur = ready.shift();
+      if (visited.has(cur.id)) continue;
+      visited.add(cur.id);
+      ordered.push(cur);
+      for (const nextId of adj.get(cur.id) || []) {
+        const nextDeg = (indegree.get(nextId) || 1) - 1;
+        indegree.set(nextId, nextDeg);
+        if (nextDeg <= 0 && !visited.has(nextId)) {
+          ready.push(byId.get(nextId));
+          ready.sort(spatialCmp);
+        }
+      }
+    }
+    // Append any cycle members in spatial order
+    const remaining = list.filter(n => !visited.has(n.id)).sort(spatialCmp);
+    return [...ordered, ...remaining];
+  }
+
+  function exportFrameToMarkdown(frame, allNodes, allEdges, cardsById) {
+    const inside = frame
+      ? (allNodes || []).filter(n => n.frameId === frame.id || isNodeInsideFrame(n, frame))
+      : [...(allNodes || [])];
+    const ordered = orderNodesSpatiallyAndTopologically(inside, allEdges);
+    const idSet = new Set(ordered.map(n => n.id));
+    const lines = [`# ${frame?.title || '白板导出文档'}`, ''];
+
+    for (const node of ordered) {
+      const resolved = resolveCardNode(node, cardsById);
+      const body = stripFrontmatter(resolved.content);
+      lines.push(`## ${resolved.title}`);
+      if (body && body !== resolved.title) {
+        lines.push('', body);
+      }
+      const outgoing = (allEdges || []).filter(e => e.sourceNodeId === node.id && idSet.has(e.targetNodeId));
+      if (outgoing.length) {
+        lines.push('');
+        for (const e of outgoing) {
+          const tgtNode = ordered.find(n => n.id === e.targetNodeId);
+          const tgtTitle = tgtNode ? resolveCardNode(tgtNode, cardsById).title : e.targetNodeId;
+          const etype = EDGE_TYPES[e.type]?.label || e.type;
+          const note = e.label ? `（${e.label}）` : '';
+          lines.push(`> → **[${etype}]** [[${tgtTitle}]]${note}`);
+        }
+      }
+      lines.push('');
+    }
+    return lines.join('\n').trim() + '\n';
+  }
+
+  /* ---------- 4. Canvas-Aware Topology Serialization ---------- */
+  function serializeSelectionTopology({ frame = null, selectedNodes = [], allNodes = [], edges = [], cardsById = new Map() }) {
+    const scopeNodes = frame
+      ? (allNodes || []).filter(n => n.frameId === frame.id || isNodeInsideFrame(n, frame))
+      : (selectedNodes.length ? selectedNodes : allNodes);
+    const nodeIds = new Set(scopeNodes.map(n => n.id));
+    const nodeSummaries = scopeNodes.map(n => {
+      const resolved = resolveCardNode(n, cardsById);
+      return {
+        node_id: n.id,
+        card_id: n.cardId ? String(n.cardId) : '',
+        title: resolved.title,
+        mastery: resolved.mastery,
+      };
+    });
+    const nameById = new Map(nodeSummaries.map(n => [n.node_id, n.title]));
+    const relEdges = (edges || [])
+      .filter(e => nodeIds.has(e.sourceNodeId) || nodeIds.has(e.targetNodeId))
+      .map(e => ({
+        source: nameById.get(e.sourceNodeId) || e.sourceNodeId,
+        target: nameById.get(e.targetNodeId) || e.targetNodeId,
+        type: e.type || 'derives',
+        label: e.label || '',
+      }));
+
+    const textLines = [];
+    if (frame?.title) textLines.push(`Frame: ${frame.title}`);
+    for (const e of relEdges) {
+      const tag = e.label ? `${e.type}: ${e.label}` : e.type;
+      textLines.push(`${e.source} --[${tag}]--> ${e.target}`);
+    }
+    return {
+      frame_title: frame?.title || '',
+      nodes: nodeSummaries,
+      edges: relEdges,
+      text: textLines.join('\n'),
+    };
+  }
+
+  /* ---------- 5. Canvas-Aware AI Write-Back Planner ---------- */
+  function splitReplyIntoSteps(markdown, maxCards = 5) {
+    const sections = [];
+    const lines = String(markdown || '').replace(/\r\n/g, '\n').split('\n');
+    let curTitle = '';
+    let curBody = [];
+    for (const line of lines) {
+      const h = line.match(/^#{1,3}\s+(.*)$/);
+      const numbered = !h && line.match(/^\d+\.\s+\*\*([^*]+)\*\*[：:]?(.*)$/);
+      if (h) {
+        if (curTitle || curBody.length) sections.push({ title: curTitle || 'AI 要点', content: curBody.join('\n').trim() });
+        curTitle = h[1].trim();
+        curBody = [];
+      } else if (numbered) {
+        if (curTitle || curBody.length) sections.push({ title: curTitle || 'AI 要点', content: curBody.join('\n').trim() });
+        curTitle = numbered[1].trim();
+        curBody = numbered[2].trim() ? [numbered[2].trim()] : [];
+      } else {
+        curBody.push(line);
+      }
+    }
+    if (curTitle || curBody.length) sections.push({ title: curTitle || 'AI 总结', content: curBody.join('\n').trim() });
+    const filtered = sections.filter(s => s.title || s.content).slice(0, maxCards);
+    return filtered.length ? filtered : [{ title: 'AI 推演结果', content: String(markdown || '').trim() }];
+  }
+
+  function planAiWriteback({
+    kind = 'card',
+    edgeType = 'derives',
+    anchorNode = null,
+    existingNodes = [],
+    createdCards = [],
+    frameTitle = 'AI 推演分组',
+  }) {
+    const baseX = anchorNode ? (anchorNode.x || 0) + (anchorNode.width || 240) + 70 : 120 + (existingNodes.length % 4) * 40;
+    const baseY = anchorNode ? (anchorNode.y || 0) : 120 + (existingNodes.length % 4) * 36;
+    const newNodes = [];
+    const newEdges = [];
+    let newFrame = null;
+    const ts = Date.now().toString(36);
+
+    if (kind === 'frame') {
+      const cols = Math.min(2, Math.max(1, createdCards.length));
+      const cardW = 240;
+      const cardH = 132;
+      const gapX = 48;
+      const gapY = 44;
+      const pad = 32;
+      const frameId = `frame_${ts}_${Math.random().toString(36).slice(2, 6)}`;
+      createdCards.forEach((card, idx) => {
+        const col = idx % cols;
+        const row = Math.floor(idx / cols);
+        const nodeId = `wb_card_${ts}_${idx}`;
+        newNodes.push({
+          id: nodeId,
+          kind: 'card',
+          type: 'card',
+          cardId: String(card.id),
+          frameId,
+          x: Math.round(baseX + pad + col * (cardW + gapX)),
+          y: Math.round(baseY + pad + 26 + row * (cardH + gapY)),
+          width: cardW,
+          height: cardH,
+        });
+        if (idx > 0) {
+          newEdges.push({
+            id: `edge_${ts}_${idx}`,
+            sourceNodeId: newNodes[idx - 1].id,
+            targetNodeId: nodeId,
+            sourceCardId: String(createdCards[idx - 1].id),
+            targetCardId: String(card.id),
+            type: 'derives',
+            label: `步骤 ${idx}`,
+          });
+        }
+      });
+      const rows = Math.ceil(createdCards.length / cols);
+      newFrame = {
+        id: frameId,
+        title: frameTitle,
+        x: Math.round(baseX),
+        y: Math.round(baseY),
+        width: Math.round(pad * 2 + cols * cardW + Math.max(0, cols - 1) * gapX),
+        height: Math.round(pad * 2 + 26 + rows * cardH + Math.max(0, rows - 1) * gapY),
+        color: '#2563eb',
+        collapsed: false,
+      };
+      return { newNodes, newEdges, newFrame };
+    }
+
+    const firstCard = createdCards[0];
+    if (!firstCard) return { newNodes, newEdges, newFrame };
+    const nodeId = `wb_card_${ts}_${Math.random().toString(36).slice(2, 6)}`;
+    newNodes.push({
+      id: nodeId,
+      kind: 'card',
+      type: 'card',
+      cardId: String(firstCard.id),
+      frameId: anchorNode?.frameId || null,
+      x: Math.round(baseX),
+      y: Math.round(baseY),
+      width: 250,
+      height: 140,
+    });
+    if (kind === 'child' && anchorNode) {
+      newEdges.push({
+        id: `edge_${ts}_${Math.random().toString(36).slice(2, 6)}`,
+        sourceNodeId: anchorNode.id,
+        targetNodeId: nodeId,
+        sourceCardId: anchorNode.cardId ? String(anchorNode.cardId) : null,
+        targetCardId: String(firstCard.id),
+        type: EDGE_TYPES[edgeType] ? edgeType : 'derives',
+        label: 'AI 衍生',
+      });
+    }
+    return { newNodes, newEdges, newFrame };
+  }
+
+  /* ---------- 6. 1~2 Hop Directed Knowledge Dependency Radar ---------- */
+  function buildLocalDependencyGraph(centerCardId, allCards = [], globalEdges = [], maxHops = 2) {
+    const centerKey = String(centerCardId);
+    const byId = new Map((allCards || []).map(c => [String(c.id), c]));
+    const byTitle = new Map((allCards || []).map(c => [String(c.title || '').trim().toLowerCase(), c]));
+    if (!byId.has(centerKey)) {
+      return { centerId: centerKey, nodes: [], edges: [], weakPrerequisites: [] };
+    }
+
+    // Collect directed relations: source -> target (meaning source leads to target; for depends_on, B depends_on A => A is upstream of B)
+    const dirEdges = [];
+    const seenEdge = new Set();
+    const addEdge = (fromId, toId, type, label = '') => {
+      const f = String(fromId);
+      const t = String(toId);
+      if (!f || !t || f === t || !byId.has(f) || !byId.has(t)) return;
+      const key = `${f}->${t}:${type}`;
+      if (seenEdge.has(key)) return;
+      seenEdge.add(key);
+      dirEdges.push({ from: f, to: t, type, label });
+    };
+
+    // 1) Explicit typed edges from globalEdges and embedded whiteboardData.edges
+    const collectedEdges = [...(globalEdges || [])];
+    for (const card of allCards || []) {
+      const wbEdges = card.whiteboardData?.edges || [];
+      for (const e of wbEdges) collectedEdges.push(e);
+    }
+    for (const e of collectedEdges) {
+      if (!e || !e.sourceCardId || !e.targetCardId) continue;
+      if (e.type === 'depends_on') {
+        // source depends_on target => target is upstream prerequisite of source
+        addEdge(e.targetCardId, e.sourceCardId, 'depends_on', e.label || '前置依赖');
+      } else {
+        addEdge(e.sourceCardId, e.targetCardId, e.type || 'derives', e.label || '');
+      }
+    }
+
+    // 2) Implicit wiki biLinks: if A mentions [[B]], A -> B (B is referenced / prerequisite context, A derives/uses B)
+    for (const card of allCards || []) {
+      for (const linkTitle of card.biLinks || []) {
+        const target = byTitle.get(String(linkTitle).trim().toLowerCase());
+        if (target) {
+          addEdge(target.id, card.id, 'wiki', '引用');
+        }
+      }
+    }
+
+    // BFS upstream (predecessors) & downstream (successors) up to maxHops
+    const nodeInfo = new Map();
+    const toNode = (id, hop, role) => {
+      const c = byId.get(id);
+      const resolved = resolveCardNode({ kind: 'card', cardId: id }, byId);
+      return {
+        cardId: id,
+        title: c.title,
+        mastery: resolved.mastery,
+        domain: resolved.domain,
+        excerpt: resolved.excerpt,
+        hop,
+        role, // 'center' | 'upstream' | 'downstream'
+      };
+    };
+
+    nodeInfo.set(centerKey, toNode(centerKey, 0, 'center'));
+
+    // Upstream BFS (follow incoming edges: e.to === cur -> e.from is upstream)
+    let frontier = [centerKey];
+    for (let hop = 1; hop <= maxHops; hop++) {
+      const next = [];
+      for (const cur of frontier) {
+        for (const e of dirEdges) {
+          if (e.to === cur && !nodeInfo.has(e.from)) {
+            nodeInfo.set(e.from, toNode(e.from, hop, 'upstream'));
+            next.push(e.from);
+          }
+        }
+      }
+      frontier = next;
+    }
+
+    // Downstream BFS (follow outgoing edges: e.from === cur -> e.to is downstream)
+    frontier = [centerKey];
+    for (let hop = 1; hop <= maxHops; hop++) {
+      const next = [];
+      for (const cur of frontier) {
+        for (const e of dirEdges) {
+          if (e.from === cur && !nodeInfo.has(e.to)) {
+            nodeInfo.set(e.to, toNode(e.to, hop, 'downstream'));
+            next.push(e.to);
+          }
+        }
+      }
+      frontier = next;
+    }
+
+    const visibleIds = new Set(nodeInfo.keys());
+    const visibleEdges = dirEdges.filter(e => visibleIds.has(e.from) && visibleIds.has(e.to));
+    const nodes = [...nodeInfo.values()];
+    const weakPrerequisites = nodes.filter(
+      n => n.role === 'upstream' && (n.mastery === 'unknown' || n.mastery === 'learning')
+    );
+
+    return {
+      centerId: centerKey,
+      nodes,
+      edges: visibleEdges,
+      weakPrerequisites,
+    };
+  }
+
+  /* ---------- 7. Unlinked Mentions Scanner ---------- */
+  function findUnlinkedMentions(activeCard, allCards = []) {
+    if (!activeCard) return [];
+    const raw = (activeCard.hybridData && typeof activeCard.hybridData.markdown === 'string')
+      ? activeCard.hybridData.markdown
+      : (activeCard.content || '');
+    const stripped = stripFrontmatter(raw)
+      .replace(/```[\s\S]*?```/g, ' ')
+      .replace(/\$\$[\s\S]*?\$\$/g, ' ')
+      .replace(/\[\[[^\]]+\]\]/g, ' ');
+    const lowered = stripped.toLowerCase();
+    const linkedSet = new Set((activeCard.biLinks || []).map(t => String(t).trim().toLowerCase()));
+    const results = [];
+
+    for (const other of allCards || []) {
+      if (String(other.id) === String(activeCard.id)) continue;
+      const title = String(other.title || '').trim();
+      if (title.length < 2) continue;
+      if (linkedSet.has(title.toLowerCase())) continue;
+      const idx = lowered.indexOf(title.toLowerCase());
+      if (idx < 0) continue;
+      const start = Math.max(0, idx - 20);
+      const end = Math.min(stripped.length, idx + title.length + 28);
+      results.push({
+        cardId: String(other.id),
+        title,
+        snippet: stripped.slice(start, end).replace(/\s+/g, ' ').trim(),
+      });
+    }
+    return results.slice(0, 12);
+  }
+
+  function linkFirstMention(markdown, title) {
+    if (!markdown || !title) return markdown;
+    const escaped = title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const re = new RegExp(`(?<!\\[\\[)${escaped}(?!\\]\\])`, 'i');
+    // Skip YAML frontmatter
+    const fmMatch = markdown.match(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/);
+    if (fmMatch) {
+      const head = fmMatch[0];
+      const rest = markdown.slice(head.length);
+      return head + rest.replace(re, `[[${title}]]`);
+    }
+    return markdown.replace(re, `[[${title}]]`);
+  }
+
+  return {
+    EDGE_TYPES,
+    resolveCardNode,
+    findBoardsReferencingCard,
+    computeSnapAlignment,
+    isNodeInsideFrame,
+    orderNodesSpatiallyAndTopologically,
+    exportFrameToMarkdown,
+    serializeSelectionTopology,
+    splitReplyIntoSteps,
+    planAiWriteback,
+    buildLocalDependencyGraph,
+    findUnlinkedMentions,
+    linkFirstMention,
+  };
+});

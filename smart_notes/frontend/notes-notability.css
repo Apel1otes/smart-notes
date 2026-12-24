@@ -85,10 +85,7 @@
   -webkit-backdrop-filter: blur(10px);
   backdrop-filter: blur(10px);
 }
-/* 去掉 westlake 主题顶部的色条，保持干净 */
-:root[data-theme="westlake"] .notes-shell .panel::before {
-  display: none;
-}
+/* 面板顶部保持极简干净 */
 .notes-sidebar,
 .notes-context {
   max-height: calc(100vh - 128px);
@@ -1136,25 +1133,9 @@
   border-radius: var(--nb-radius);
 }
 
-/* ===== 主题适配：默认浅灰工作区 + 完整支持 night / westlake / ocean / violet ===== */
+/* ===== 主题适配：基础变量由 theme.css 统一提供，此处仅保留工作区面板覆写 ===== */
 :root[data-theme="forest"] body:has(.notes-page) {
-  background: #f2f2f7 !important;
-}
-:root[data-theme="forest"] .notes-page {
-  --glow: #ffffff;
-  --text: #1c1c1e;
-  --muted: #6e6e73;
-  --primary: #0a84ff;
-  --primary-soft: #e6f0ff;
-  --primary-text: #0a5bd0;
-  --on-primary: #ffffff;
-  --panel: #ffffff;
-  --surface: #ffffff;
-  --surface-alt: #f7f7fb;
-  --soft: #f0f0f5;
-  --line: #e3e3ea;
-  --input: #ffffff;
-  --shadow: rgba(0, 0, 0, 0.05);
+  background: var(--bg) !important;
 }
 .notes-page > header h1,
 .notes-page > header .eyebrow {

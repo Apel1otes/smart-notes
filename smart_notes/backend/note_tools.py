@@ -101,15 +101,21 @@ class NoteService:
         if not isinstance(whiteboard_data, dict):
             return ""
         parts: list[str] = []
-        for el in whiteboard_data.get("elements") or []:
+        for el in (whiteboard_data.get("elements") or []) + (whiteboard_data.get("nodes") or []):
             if not isinstance(el, dict) or el.get("isDeleted"):
                 continue
-            for key in ("text", "label"):
+            for key in ("text", "label", "title"):
                 val = el.get(key)
                 if isinstance(val, str) and val.strip():
                     parts.append(val.strip())
                 elif isinstance(val, dict) and isinstance(val.get("text"), str) and val["text"].strip():
                     parts.append(val["text"].strip())
+        for frame in whiteboard_data.get("frames") or []:
+            if isinstance(frame, dict) and isinstance(frame.get("title"), str) and frame["title"].strip():
+                parts.append(frame["title"].strip())
+        for edge in whiteboard_data.get("edges") or []:
+            if isinstance(edge, dict) and isinstance(edge.get("label"), str) and edge["label"].strip():
+                parts.append(edge["label"].strip())
         return "\n".join(parts)
 
     @classmethod
@@ -1023,7 +1029,7 @@ class NoteService:
             return {"error": "not_found"}
         filename, _mime = self.save_handwriting_image(note_id, data_url)
         url = f"/api/notes/{note_id}/images/{filename}"
-        return {"image_url": url, "image_markdown": f"![绘图]({url})"}
+        return {"url": url, "image_url": url, "image_markdown": f"![绘图]({url})"}
 
     def image_path(self, note_id: int, filename: str) -> Path | None:
         if not _ATTACHMENT_NAME.fullmatch(filename or ""):

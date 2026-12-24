@@ -30,6 +30,7 @@ class Settings:
     ai_model_id: str = "gpt-4o-mini"
     ai_vision_model_id: str = ""
     ai_timeout_seconds: float = 90.0
+    mock_ai: bool = False
     allowed_origins: tuple[str, ...] = ()
 
     @property
@@ -78,6 +79,9 @@ def get_settings() -> Settings:
         or ""
     )
 
+    mock_ai_raw = (os.getenv("MOCK_AI") or os.getenv("SMART_NOTES_MOCK_AI") or "false").strip().lower()
+    mock_ai = mock_ai_raw in {"1", "true", "yes", "on"}
+
     return Settings(
         database_path=db_path,
         timezone_name=(
@@ -90,6 +94,7 @@ def get_settings() -> Settings:
         ai_model_id=model_id,
         ai_vision_model_id=vision_model_id,
         ai_timeout_seconds=float(timeout_raw),
+        mock_ai=mock_ai,
         allowed_origins=tuple(
             value.strip().rstrip("/")
             for value in origins_raw.split(",")
