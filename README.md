@@ -75,8 +75,14 @@ python -m uvicorn smart_notes.backend.main:app --host 127.0.0.1 --port 8010
 ## 运行自动化测试
 
 ```powershell
-# 后端与全链路 API 测试（24 项）
+# 全量后端 + Playwright 真实浏览器 E2E 测试（38 项；若未安装浏览器会自动跳过 E2E）
 python -m pytest tests -v
+
+# 仅运行后端 API 与服务测试（24 项）
+python -m pytest tests -m "not e2e" -v
+
+# 仅运行 Playwright 浏览器端到端测试（14 项，支持 SMART_NOTES_E2E_HEADED=1 可视化回放）
+python -m pytest tests/e2e -v
 
 # 前端存储、STEM 渲染、AI 溯源/快照与白板拓扑测试（17 项）
 node --test tests/frontend/*.test.cjs

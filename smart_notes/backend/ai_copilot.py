@@ -218,7 +218,7 @@ class AICopilotService:
             # Extract candidate single-letter / Greek symbols from text
             found = sorted(set(re.findall(r"\b([a-zA-Z])\b", snippet)))[:6] or ["x", "t"]
             symbols = [{"symbol": s, "meaning": f"变量 {s}（请按上下文核对量纲）"} for s in found]
-            rows = "\n".join(f"| `${s['symbol']}$` | {s['meaning']} |" for s in symbols)
+            rows = "\n".join(f"| ${s['symbol']}$ | {s['meaning']} |" for s in symbols)
             normalized_tex = snippet if "$$" in snippet else f"$$\n{snippet}\n$$"
             preview = (
                 f"{normalized_tex}\n\n"

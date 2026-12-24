@@ -306,6 +306,9 @@
         version: (existing ? Number(existing.version) || 1 : 0) + 1,
       });
       await driver.put('cards', merged);
+      if (merged.editorMode === 'whiteboard' && merged.whiteboardData && Array.isArray(merged.whiteboardData.edges) && merged.id !== undefined && merged.id !== null) {
+        await syncBoardEdges(merged.id, merged.whiteboardData.edges);
+      }
       emit('card:saved', merged);
       return merged;
     }
@@ -367,6 +370,38 @@
       await driver.remove('edges', id);
       emit('edge:deleted', { id });
       return true;
+    }
+
+    async function syncBoardEdges(boardId, boardEdges) {
+      if (boardId === null || boardId === undefined || String(boardId) === '') return [];
+      const key = String(boardId);
+      const existing = await driver.getAll('edges');
+      for (const e of existing) {
+        if (String(e.boardId ?? '') === key) {
+          await driver.remove('edges', e.id);
+        }
+      }
+      const saved = [];
+      for (const raw of Array.isArray(boardEdges) ? boardEdges : []) {
+        if (!raw || typeof raw !== 'object') continue;
+        const edge = {
+          id: raw.id || makeId('edge'),
+          boardId: key,
+          sourceNodeId: raw.sourceNodeId || '',
+          targetNodeId: raw.targetNodeId || '',
+          sourceCardId: raw.sourceCardId ?? null,
+          targetCardId: raw.targetCardId ?? null,
+          type: ['derives', 'depends_on', 'conflicts', 'evidences'].includes(raw.type)
+            ? raw.type
+            : 'derives',
+          label: String(raw.label || '').slice(0, 120),
+          createdAt: raw.createdAt || nowIso(),
+        };
+        await driver.put('edges', edge);
+        saved.push(edge);
+      }
+      emit('edges:synced', { boardId: key, edges: saved });
+      return saved;
     }
 
     async function listCategories() {
@@ -578,7 +613,11 @@
     async function syncFromBackend(remoteNotes) {
       const list = Array.isArray(remoteNotes) ? remoteNotes : [];
       for (const note of list) {
-        await driver.put('cards', normalizeCard(note));
+        const card = normalizeCard(note);
+        await driver.put('cards', card);
+        if (card.editorMode === 'whiteboard' && card.whiteboardData && Array.isArray(card.whiteboardData.edges) && card.id !== undefined && card.id !== null) {
+          await syncBoardEdges(card.id, card.whiteboardData.edges);
+        }
       }
       online = true;
       await driver.put('meta', { key: 'lastSyncAt', value: nowIso() });
@@ -617,6 +656,7 @@
       listEdges,
       saveEdge,
       deleteEdge,
+      syncBoardEdges,
       listCategories,
       saveCategories,
       saveSnapshot,

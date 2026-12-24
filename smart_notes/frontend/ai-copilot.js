@@ -194,6 +194,20 @@
     }
   }
 
+  function getLiveActiveNote(app) {
+    const active = app?.getCurrentNote?.();
+    if (!active) return null;
+    if (app.getCurrentMode?.() === 'whiteboard') return active;
+    const liveTitle = $('#note-title')?.value?.trim() || active.title;
+    const liveContent = typeof app.getContent === 'function' ? app.getContent() : (active.content || '');
+    return {
+      ...active,
+      title: liveTitle,
+      content: liveContent,
+      hybridData: { ...(active.hybridData || {}), markdown: liveContent },
+    };
+  }
+
   function getSelectedWhiteboardContext() {
     if (!window.NotesWhiteboard || typeof window.NotesWhiteboard.getSelectionContext !== 'function') {
       return { selectedNodes: [], selectedCardIds: [], topology: null };
@@ -316,9 +330,13 @@
     thread.scrollTop = thread.scrollHeight;
 
     const wbCtx = getSelectedWhiteboardContext();
+    const liveActive = getLiveActiveNote(app);
+    const liveNotes = (app.getNotes() || []).map(n =>
+      liveActive && String(n.id) === String(liveActive.id) ? liveActive : n
+    );
     const contextCards = collectScopedCards(activeScope, {
-      activeNote: app.getCurrentNote(),
-      allNotes: app.getNotes(),
+      activeNote: liveActive,
+      allNotes: liveNotes,
       selectedCardIds: wbCtx.selectedCardIds,
       whiteboardNodes: wbCtx.selectedNodes,
     });
@@ -466,7 +484,7 @@
           action,
           text,
           card_id: String(app.getCurrentId()),
-          title: app.getCurrentNote()?.title || '',
+          title: $('#note-title')?.value?.trim() || app.getCurrentNote()?.title || '',
           candidate_titles: candidateTitles,
         }),
       });

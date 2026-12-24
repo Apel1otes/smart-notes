@@ -2,7 +2,7 @@
   "schema_version": 1,
   "id": "smart-notes",
   "name": "智慧笔记",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "license": "GPL-2.0-only",
   "description": "AI 原生的理工科研究与深度学习工作台：支持 Local-First 文档/无限白板、Canvas-Aware AI 副驾驶、可溯源问答与有向知识依赖雷达。",
   "base_url": "http://127.0.0.1:8010",

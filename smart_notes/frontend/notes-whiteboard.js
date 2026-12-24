@@ -47,6 +47,16 @@
   }
 
   function notifyEdgesChanged() {
+    const boardId = window.SmartNotesApp?.getCurrentId?.();
+    const storage = window.SmartNotesApp?.getStorage?.();
+    if (boardId !== null && boardId !== undefined && storage?.syncBoardEdges) {
+      storage.syncBoardEdges(boardId, edges)
+        .catch(() => {})
+        .finally(() => {
+          window.dispatchEvent(new CustomEvent('smartnotes:edges-changed', { detail: { edges } }));
+        });
+      return;
+    }
     window.dispatchEvent(new CustomEvent('smartnotes:edges-changed', { detail: { edges } }));
   }
 
@@ -746,8 +756,7 @@
     if (planned.newFrame) frames.push(planned.newFrame);
     for (const n of planned.newNodes) elements.push(n);
     for (const e of planned.newEdges) {
-      edges.push(e);
-      if (app.getStorage?.()) await app.getStorage().saveEdge(e);
+      edges.push({ ...e, boardId: String(app.getCurrentId?.() ?? '') });
     }
     callbacks.markDirty();
     notifyEdgesChanged();
@@ -945,6 +954,7 @@
           snapshot();
           const newEdge = {
             id: uid('edge'),
+            boardId: String(window.SmartNotesApp?.getCurrentId?.() ?? ''),
             sourceNodeId: connectSourceId,
             targetNodeId: hit.id,
             sourceCardId: srcNode?.cardId ? String(srcNode.cardId) : null,
@@ -953,7 +963,6 @@
             label: '',
           };
           edges.push(newEdge);
-          window.SmartNotesApp?.getStorage?.()?.saveEdge(newEdge);
           callbacks.markDirty();
           notifyEdgesChanged();
         }

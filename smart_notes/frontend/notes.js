@@ -311,13 +311,33 @@ function renderMarkdown(src) {
   };
   const closeAll = () => { flushPara(); closeList(); closeQuote(); };
 
-  for (const line of text.split('\n')) {
-    const t = line.trim();
+  const lines = text.split('\n');
+  const splitTableRow = rowLine => rowLine.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(cell => cell.trim());
+  const isTableSep = rowLine => /^\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?$/.test(rowLine.trim());
+
+  for (let i = 0; i < lines.length; i++) {
+    const t = lines[i].trim();
     if (!t) { closeAll(); continue; }
     let m;
     if (/^\u0000\d+\u0000$/.test(t)) { closeAll(); out.push(`<div data-para-idx="${paraIdx++}">${t}</div>`); continue; }
     if ((m = t.match(/^(#{1,6})\s+(.*)$/))) { closeAll(); const lvl = m[1].length; out.push(`<h${lvl} data-para-idx="${paraIdx++}">${m[2]}</h${lvl}>`); continue; }
     if (/^(---+|\*\*\*+)$/.test(t)) { closeAll(); out.push('<hr>'); continue; }
+    if (t.includes('|') && i + 1 < lines.length && isTableSep(lines[i + 1])) {
+      closeAll();
+      const headers = splitTableRow(t);
+      const bodyRows = [];
+      i += 1;
+      while (i + 1 < lines.length && lines[i + 1].trim() && lines[i + 1].includes('|')) {
+        i += 1;
+        bodyRows.push(splitTableRow(lines[i]));
+      }
+      const thead = `<thead><tr>${headers.map(h => `<th>${h}</th>`).join('')}</tr></thead>`;
+      const tbody = bodyRows.length
+        ? `<tbody>${bodyRows.map(r => `<tr>${headers.map((_h, col) => `<td>${r[col] ?? ''}</td>`).join('')}</tr>`).join('')}</tbody>`
+        : '';
+      out.push(`<div class="note-table-wrap" data-para-idx="${paraIdx++}"><table>${thead}${tbody}</table></div>`);
+      continue;
+    }
     if ((m = t.match(/^&gt;\s?(.*)$/))) {
       flushPara();
       closeList();
@@ -1821,6 +1841,7 @@ function clearEditor() {
   $('#notes-saved-at').textContent = '';
   renderContext(null);
   setDirty(false);
+  window.dispatchEvent(new CustomEvent('smartnotes:note-cleared'));
 }
 
 function setDirty(value) {
@@ -1980,6 +2001,7 @@ async function openNote(id) {
   renderContext(detail);
   applyView();
   setDirty(false);
+  window.dispatchEvent(new CustomEvent('smartnotes:note-opened', { detail: { note: detail } }));
 }
 
 function renderContext(detail) {

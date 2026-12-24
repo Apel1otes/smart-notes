@@ -13,9 +13,18 @@
     if (guard) guard.hidden = false;
     document.documentElement.classList.add('version-mismatch');
   };
+  // Local-First: an unreachable backend must never block the UI. Only a backend
+  // that answers with a different build/schema (stale page cache) shows the guard.
   fetch('/api/app/version', { cache: 'no-store' })
-    .then(response => response.ok ? response.json() : Promise.reject(new Error('old backend')))
+    .then(
+      response => (response.ok ? response.json() : Promise.reject(new Error('old backend'))),
+      () => {
+        document.documentElement.classList.add('backend-offline');
+        return null;
+      }
+    )
     .then(version => {
+      if (!version) return;
       if (version.api_schema !== expectedSchema || version.build !== expectedBuild) {
         showGuard(
           isEnglish
@@ -26,7 +35,7 @@
     })
     .catch(() => showGuard(
       isEnglish
-        ? 'Cannot verify backend version. Make sure Smart Notes is running and click Check again.'
-        : '无法连接后台版本接口，请确认智慧笔记后台已启动后点击重新检查。'
+        ? 'The backend answered with an incompatible version. Restart Smart Notes and click Check again.'
+        : '后台版本接口返回异常，请重新启动智慧笔记后点击重新检查。'
     ));
 })();

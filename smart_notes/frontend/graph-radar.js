@@ -178,10 +178,11 @@
   }
 
   function init() {
+    window.addEventListener('smartnotes:note-opened', () => renderRadar());
+    window.addEventListener('smartnotes:note-cleared', () => renderRadar());
     window.addEventListener('smartnotes:note-saved', () => renderRadar());
     window.addEventListener('smartnotes:notes-loaded', () => renderRadar());
     window.addEventListener('smartnotes:edges-changed', () => renderRadar());
-    document.querySelector('#notes-list')?.addEventListener('click', () => setTimeout(renderRadar, 180));
     document.querySelector('.notes-ctx-tab[data-ctx-tab="graph"]')?.addEventListener('click', () => renderRadar());
     setTimeout(renderRadar, 350);
   }
